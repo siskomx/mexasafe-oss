@@ -1,5 +1,8 @@
 //! Embed the signed release payload named by `MEXASAFE_SETUP_PAYLOAD` (ADR 0800).
 //! Without it the binary carries no payload and `install` refuses to run.
+//! A test build also embeds its test signer certificate
+//! (`MEXASAFE_SETUP_TEST_SIGNER`, a DER `.cer`) and every build may embed the
+//! upstream WinFsp installer (`MEXASAFE_SETUP_WINFSP`, an `.msi`), ADR 0819.
 use std::{env, fs, path::PathBuf};
 
 fn main() {
@@ -34,5 +37,23 @@ fn main() {
         }
     }
     source.push_str("];\n");
+    for (variable, name) in [
+        ("MEXASAFE_SETUP_TEST_SIGNER", "TEST_SIGNER"),
+        ("MEXASAFE_SETUP_WINFSP", "WINFSP_MSI"),
+    ] {
+        println!("cargo:rerun-if-env-changed={variable}");
+        match env::var_os(variable) {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                assert!(path.is_file(), "{variable} must name a file");
+                println!("cargo:rerun-if-changed={}", path.display());
+                source.push_str(&format!(
+                    "pub static {name}: Option<&[u8]> = Some(include_bytes!({:?}));\n",
+                    path.display().to_string()
+                ));
+            }
+            None => source.push_str(&format!("pub static {name}: Option<&[u8]> = None;\n")),
+        }
+    }
     fs::write(out.join("payload.rs"), source).expect("write payload.rs");
 }

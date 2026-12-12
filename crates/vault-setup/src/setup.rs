@@ -144,8 +144,7 @@ pub(crate) fn run_with(
         return Err("Run mexasafe-setup from an elevated (administrator) prompt.".into());
     }
     // Check prerequisites before changing anything.
-    install::winfsp_driver_service()
-        .map_err(|e| format!("{e} Install WinFsp 2.x from https://winfsp.dev first."))?;
+    crate::prereq::ensure_winfsp()?;
     let owner = match &options.owner {
         Some(name) => win::lookup_account(name)?,
         None => win::current_user()?,

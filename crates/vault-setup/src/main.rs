@@ -16,6 +16,8 @@ mod install;
 #[cfg(windows)]
 mod maintenance;
 #[cfg(windows)]
+mod prereq;
+#[cfg(windows)]
 mod repair;
 #[cfg(windows)]
 mod restore;
@@ -49,7 +51,7 @@ mexasafe-setup maintain restore-vault <vault-id>
 mexasafe-setup maintain promote-restored-vault <vault-id> <policy-file> <policy-sha256>
 mexasafe-setup repair [--signer-sha256 <hex>]
 mexasafe-setup update [--signer-sha256 <hex>] [--installed-signer-sha256 <hex>]
-mexasafe-setup update --cancel [--installed-signer-sha256 <hex>]
+mexasafe-setup update --cancel [--signer-sha256 <hex>] [--installed-signer-sha256 <hex>]
 mexasafe-setup uninstall [--manifest-sha256 <hex>]
 
 Run setup, install, repair and uninstall from an elevated prompt. repair
@@ -60,7 +62,9 @@ update, or with --cancel to return to the original release before it commits. se
 MexasafeService account, the data folders and the policy, then installs and
 provisions; with recovery paths it also runs configure. configure adds the
 security key, recovery package, the Mexasafe folder and Word and Excel, then
-starts the service. The install service account password is
+starts the service. setup installs the included WinFsp when it is missing.
+A test-signed build first trusts its own certificate on this PC, only when
+--signer-sha256 names it, and uninstall removes that trust. The install service account password is
 read from the console (or the first line of standard input with --password-stdin).";
 
 fn embedded_manifest() -> Option<&'static [u8]> {
@@ -172,6 +176,14 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err(format!("Unknown option --{unknown}.\n\n{USAGE}"));
     }
     let manifest_hash = embedded_manifest().map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
+    // A test build trusts its own signer first, so Windows accepts this
+    // release's signatures, but only under the operator's pin (ADR 0819).
+    if matches!(
+        command.as_str(),
+        "install" | "setup" | "restore" | "repair" | "update"
+    ) {
+        prereq::trust_test_signer(hex_option(&map, "signer-sha256")?)?;
+    }
     match command.as_str() {
         "info" => {
             let bytes = embedded_manifest().ok_or("This build carries no release payload.")?;
@@ -187,6 +199,17 @@ fn run(args: &[String]) -> Result<(), String> {
                 Ok(signer) => println!("SignerSha256: {}", manifest::hex(&signer)),
                 Err(error) => println!("Signature: {error}"),
             }
+            if let Some(signer) = prereq::test_signer() {
+                println!("TestSignerSha256: {}", manifest::hex(&signer));
+            }
+            println!(
+                "WinFsp installer: {}",
+                if payload::WINFSP_MSI.is_some() {
+                    "included"
+                } else {
+                    "not included"
+                }
+            );
             Ok(())
         }
         "install" => {
@@ -328,6 +351,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!(
                 "Mexasafe was uninstalled. Vault data, the broker policy and the service account were kept."
             );
+            prereq::remove_test_signer()?;
             if cleanup == uninstall::Cleanup::AtRestart {
                 println!(
                     "Some files were still in use. Windows removes them when you restart the computer."

@@ -1602,6 +1602,102 @@ pub fn descriptor_dacl_sddl(bytes: &mut [u8]) -> Result<String> {
     }
 }
 
+// ---- machine root store (ADR 0819) ---------------------------------------------------
+
+struct RootStore(windows_sys::Win32::Security::Cryptography::HCERTSTORE);
+
+impl RootStore {
+    fn open() -> Result<Self> {
+        use windows_sys::Win32::Security::Cryptography::{
+            CERT_STORE_PROV_SYSTEM_W, CERT_SYSTEM_STORE_LOCAL_MACHINE, CertOpenStore,
+        };
+        let name = wide("ROOT");
+        // SAFETY: the store name outlives the call.
+        let store = unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                0,
+                0,
+                CERT_SYSTEM_STORE_LOCAL_MACHINE,
+                name.as_ptr().cast(),
+            )
+        };
+        if store.is_null() {
+            return Err(last("Could not open the machine root certificate store"));
+        }
+        Ok(Self(store))
+    }
+}
+
+impl Drop for RootStore {
+    fn drop(&mut self) {
+        // SAFETY: the store was opened by RootStore::open.
+        unsafe { windows_sys::Win32::Security::Cryptography::CertCloseStore(self.0, 0) };
+    }
+}
+
+/// Add a DER certificate to the machine's trusted roots; false when it was already there.
+pub fn add_machine_root(der: &[u8]) -> Result<bool> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_STORE_ADD_NEW, CertAddEncodedCertificateToStore, X509_ASN_ENCODING,
+    };
+    let store = RootStore::open()?;
+    let length = u32::try_from(der.len()).map_err(|_| "The certificate is too large.")?;
+    // SAFETY: the store is open and the certificate bytes outlive the call.
+    let added = unsafe {
+        CertAddEncodedCertificateToStore(
+            store.0,
+            X509_ASN_ENCODING,
+            der.as_ptr(),
+            length,
+            CERT_STORE_ADD_NEW,
+            null_mut(),
+        )
+    };
+    if added != 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(windows_sys::Win32::Foundation::CRYPT_E_EXISTS) {
+        return Ok(false);
+    }
+    Err(os(error, "Could not trust the Mexasafe test signer"))
+}
+
+/// Remove a DER certificate from the machine's trusted roots; false when it was absent.
+pub fn remove_machine_root(der: &[u8]) -> Result<bool> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_FIND_EXISTING, CertCreateCertificateContext, CertDeleteCertificateFromStore,
+        CertFindCertificateInStore, CertFreeCertificateContext, X509_ASN_ENCODING,
+    };
+    let store = RootStore::open()?;
+    let length = u32::try_from(der.len()).map_err(|_| "The certificate is too large.")?;
+    // SAFETY: the bytes outlive the call; each context is freed or consumed below.
+    unsafe {
+        let wanted = CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), length);
+        if wanted.is_null() {
+            return Err(last("The Mexasafe test signer certificate is invalid"));
+        }
+        let found = CertFindCertificateInStore(
+            store.0,
+            X509_ASN_ENCODING,
+            0,
+            CERT_FIND_EXISTING,
+            wanted.cast(),
+            null(),
+        );
+        CertFreeCertificateContext(wanted);
+        if found.is_null() {
+            return Ok(false);
+        }
+        // CertDeleteCertificateFromStore frees `found` whether or not it succeeds.
+        if CertDeleteCertificateFromStore(found) == 0 {
+            return Err(last("Could not remove the Mexasafe test signer"));
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

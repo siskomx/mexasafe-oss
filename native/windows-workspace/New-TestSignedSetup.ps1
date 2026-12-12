@@ -7,7 +7,10 @@ Signs the seven x64 payload images with a self-signed test certificate from the
 current user's store, writes and signs ReleaseManifest.psd1 (format 7), builds
 vault-setup with that payload embedded and signs the resulting installer. Every
 signature is timestamped. The installer runs only where the test certificate is
-trusted. Production releases are signed through the approved release signer.
+trusted. The installer also carries the public test certificate, which setup
+trusts when --signer-sha256 names it, and with -WinFspMsi the unmodified
+WinFsp installer it runs when WinFsp is missing (ADR 0819). Production
+releases are signed through the approved release signer.
 This build-side script is not part of the release.
 #>
 [CmdletBinding()]
@@ -17,7 +20,8 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z')] [string] $Version,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9A-Fa-f]{40}\z')] [string] $Thumbprint,
-    [uri] $TimestampServer = 'http://timestamp.digicert.com'
+    [uri] $TimestampServer = 'http://timestamp.digicert.com',
+    [string] $WinFspMsi
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -51,7 +55,11 @@ $manifest = Join-Path $payload.FullName 'ReleaseManifest.psd1'
 [IO.File]::WriteAllText($manifest, ($lines -join "`r`n"), [Text.Encoding]::ASCII)
 Set-TestSignature $manifest
 
+$signerCer = Join-Path $OutputDirectory 'test-signer.cer'
+[IO.File]::WriteAllBytes($signerCer, $certificate.RawData)
 $env:MEXASAFE_SETUP_PAYLOAD = $payload.FullName
+$env:MEXASAFE_SETUP_TEST_SIGNER = $signerCer
+if ($WinFspMsi) { $env:MEXASAFE_SETUP_WINFSP = (Resolve-Path -LiteralPath $WinFspMsi).Path }
 try {
     # Cargo reports progress on stderr, which Windows PowerShell 5.1 would treat as an error.
     $ErrorActionPreference = 'Continue'
@@ -60,7 +68,8 @@ try {
     $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE) { throw "cargo build exited $LASTEXITCODE" }
 } finally {
-    Remove-Item Env:\MEXASAFE_SETUP_PAYLOAD
+    Remove-Item Env:\MEXASAFE_SETUP_PAYLOAD, Env:\MEXASAFE_SETUP_TEST_SIGNER
+    if ($WinFspMsi) { Remove-Item Env:\MEXASAFE_SETUP_WINFSP }
 }
 $setup = Join-Path $OutputDirectory "mexasafe-setup-$Version-x64.exe"
 Copy-Item -LiteralPath (Join-Path $repo 'target\x86_64-pc-windows-msvc\release\mexasafe-setup.exe') -Destination $setup
@@ -77,5 +86,6 @@ try { $signer = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData))
     SignerSha256 = $signer
     ManifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
     TestSigned = $true
+    WinFspIncluded = [bool] $WinFspMsi
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'setup.json') -Encoding UTF8
 Get-Content -LiteralPath (Join-Path $OutputDirectory 'setup.json')
