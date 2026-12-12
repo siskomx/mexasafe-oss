@@ -1,0 +1,134 @@
+use std::{
+    collections::VecDeque,
+    io,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use vault_protocol::{
+    RequestId, VaultId, VersionId,
+    broker::{Refusal, protected_backup::Request, restore::State},
+};
+
+use crate::{coordinator, host::installed::backup_vault_for_operator, sessions::ExecutionIdentity};
+
+use super::{Configuration, InteractiveSession, LaunchIdentity, Runtime, fault};
+
+struct Receipt {
+    owner: ExecutionIdentity,
+    vault: VaultId,
+    ticket: RequestId,
+}
+
+#[derive(Default)]
+pub(super) struct Tracker {
+    running: Option<(Receipt, JoinHandle<State>)>,
+    recent: VecDeque<(Receipt, State)>,
+}
+
+impl Tracker {
+    pub(super) fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    pub(super) fn handle(
+        &mut self,
+        runtime: &Runtime,
+        configuration: &Configuration,
+        approval_idle: bool,
+        id: RequestId,
+        request: Request,
+        launch: LaunchIdentity,
+    ) -> Result<State, Refusal> {
+        let owner = launch.execution();
+        let ticket = request.status.unwrap_or(id);
+        let matches = |receipt: &Receipt| {
+            receipt.vault == request.vault
+                && receipt.ticket == ticket
+                && receipt.owner.same_sign_in(owner)
+        };
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|(receipt, _)| matches(receipt))
+        {
+            return Ok(State::Pending(ticket));
+        }
+        if let Some((_, state)) = self.recent.iter().find(|(receipt, _)| matches(receipt)) {
+            return Ok(*state);
+        }
+        if request.status.is_some()
+            || !configuration
+                .enrollments
+                .contains_key(&(owner.principal, request.vault))
+        {
+            return Err(Refusal::Denied);
+        }
+        if self.running() || !approval_idle {
+            return Err(Refusal::Unavailable);
+        }
+        let pause = runtime
+            .shared_authority()
+            .pause_for_protected_backup(owner, request.vault)
+            .map_err(|err| match err {
+                coordinator::Error::Denied(_) => Refusal::Denied,
+                _ => Refusal::Unavailable,
+            })?;
+        let interactive =
+            InteractiveSession::observe_operator(&launch).map_err(|_| Refusal::Denied)?;
+        let task = thread::Builder::new()
+            .name("mexasafe-protected-backup".into())
+            .spawn(move || {
+                let _pause = pause;
+                if interactive.require_current().is_err() {
+                    return State::Declined;
+                }
+                match backup_vault_for_operator(request.vault, owner.principal) {
+                    // The run names the archive under a rotating backup root.
+                    Ok(run) => State::Committed(VersionId(run)),
+                    Err(_) => State::Failed,
+                }
+            })
+            .map_err(|_| Refusal::Unavailable)?;
+        self.running = Some((
+            Receipt {
+                owner,
+                vault: request.vault,
+                ticket,
+            },
+            task,
+        ));
+        Ok(State::Pending(ticket))
+    }
+
+    pub(super) fn collect(&mut self) {
+        if self
+            .running
+            .as_ref()
+            .is_none_or(|(_, task)| !task.is_finished())
+        {
+            return;
+        }
+        let Some((receipt, task)) = self.running.take() else {
+            return;
+        };
+        if self.recent.len() == 8 {
+            self.recent.pop_front();
+        }
+        self.recent
+            .push_back((receipt, task.join().unwrap_or(State::Unconfirmed)));
+    }
+
+    pub(super) fn shutdown(self, deadline: Instant) -> io::Result<()> {
+        if let Some((_, task)) = self.running {
+            while !task.is_finished() {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            task.join().map_err(|_| fault())?;
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,17 @@
+# Word Contained profile using an administrator-managed Office 16.0 policy.
+document-profile-isolation	@profile@	contained
+document-profile-arg	@profile@	/n
+document-profile-environment	@profile@	workspace-temp
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\word\security	vbawarnings	dword	4
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\word\security	disablealladdins	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\word\security\trusted locations	alllocationsdisabled	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\word\security\trusted documents	disabletrusteddocuments	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\word\options	autosave-path	expandable-string	%TEMP%
+# The file types Word lists for; other files do not offer Word.
+document-profile-file-type	@profile@	.docx
+document-profile-file-type	@profile@	.docm
+document-profile-file-type	@profile@	.doc
+document-profile-file-type	@profile@	.dotx
+document-profile-file-type	@profile@	.dotm
+document-profile-file-type	@profile@	.dot
+document-profile-file-type	@profile@	.rtf

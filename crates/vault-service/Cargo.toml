@@ -1,0 +1,43 @@
+[package]
+name = "vault-service"
+default-run = "vault-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["vault-core/bundled-sqlite"]
+winfsp-pilot = ["dep:cc"]
+dokany-pilot = ["winfsp-pilot"]
+
+[build-dependencies]
+cc = { version = "=1.11.3", optional = true }
+
+[dev-dependencies]
+hmac = "=0.13.0"
+
+[dependencies]
+base64ct.workspace = true
+chacha20poly1305.workspace = true
+rusqlite.workspace = true
+getrandom.workspace = true
+native-tls = "=0.2.16"
+postgres-native-tls = "=0.5.3"
+tokio = { version = "=1.51.0", features = ["macros", "rt", "sync", "time"] }
+tokio-postgres = "=0.7.18"
+p256.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+vault-core.workspace = true
+vault-protocol.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+schannel = "=0.1.30"
+# ADR 0776: the service builds a signed-in user environment for Contained launches.
+windows-sys = { version = "=0.61.2", features = ["Wdk_Storage_FileSystem", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Properties", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_Ldap", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_Isolation", "Win32_Security_WinTrust", "Win32_System_Environment", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_WindowsProgramming", "Win32_Storage_FileSystem", "Win32_Storage_InstallableFileSystems", "Win32_Storage_Vhd", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Services", "Win32_System_RemoteDesktop", "Win32_System_Registry", "Win32_System_StationsAndDesktops", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_EventLog", "Win32_System_SystemInformation", "Win32_System_SystemServices"] }
+
+[lints]
+workspace = true

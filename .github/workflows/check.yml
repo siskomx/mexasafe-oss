@@ -1,0 +1,110 @@
+name: Rust checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust_host: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            rust_host: x86_64-pc-windows-msvc
+            architecture: x64
+          - os: windows-11-arm
+            rust_host: aarch64-pc-windows-msvc
+            architecture: ARM64
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0-${{ matrix.rust_host }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component rustfmt --component clippy
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check editor-free Windows release manifest and unsigned rejection
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          MEXASAFE_RELEASE_ARCH: ${{ matrix.architecture }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\packaging\windows\ReleasePayload.psm1 -Force
+          $architecture = Get-NativeReleaseArchitecture
+          if ($architecture -cne $env:MEXASAFE_RELEASE_ARCH) {
+            throw 'The release check requires a native runner for its assigned architecture.'
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'mexasafe-release-check'
+          New-Item -Path $stage -ItemType Directory | Out-Null
+          Copy-Item -LiteralPath @(
+            'target\debug\vault-service.exe'
+            'target\debug\vault-approval.exe'
+            'target\debug\vault-cli.exe'
+            'target\debug\vault-desktop.exe'
+            'target\debug\vault-sqlite-connector.exe'
+            'packaging\windows\Write-BrokerPolicy.ps1'
+            'packaging\windows\Write-DiscoveryMetadata.ps1'
+            'packaging\windows\Register-AuditEventSource.ps1'
+          ) -Destination $stage
+          $cargoVersion = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          foreach ($binary in Get-ChildItem -LiteralPath $stage -Filter '*.exe') {
+            $info = $binary.VersionInfo
+            if ($info.ProductName -cne 'Mexasafe' -or $info.ProductVersion -cne $cargoVersion -or
+                $info.FileVersion -cne $cargoVersion -or $info.OriginalFilename -cne $binary.Name) {
+              throw "Release metadata is missing or wrong: $($binary.Name)"
+            }
+          }
+          $editor = Join-Path $stage 'vault-editor.exe'
+          Copy-Item -LiteralPath 'target\debug\vault-editor.exe' -Destination $editor
+          $editorRejected = $false
+          try {
+            & .\packaging\windows\New-ReleaseManifest.ps1 -PayloadDirectory $stage -Version 0.0.0 -Architecture $architecture
+          } catch {
+            if ($_.Exception.Message -ne 'Unexpected entries in the editor-free Windows payload.') { throw }
+            $editorRejected = $true
+          } finally {
+            Remove-Item -LiteralPath $editor
+          }
+          if (-not $editorRejected -or (Test-Path -LiteralPath (Join-Path $stage 'ReleaseManifest.psd1'))) {
+            throw 'An editor-containing stage must fail before producing a release manifest.'
+          }
+          & .\packaging\windows\New-ReleaseManifest.ps1 -PayloadDirectory $stage -Version 0.0.0 -Architecture $architecture
+          $manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $stage 'ReleaseManifest.psd1')
+          $payloadNames = @(Get-ChildItem -LiteralPath $stage -File |
+            Where-Object { $_.Name -cne 'ReleaseManifest.psd1' } |
+            Select-Object -ExpandProperty Name)
+          if ($manifest.Format -ne 3 -or $manifest.Files.ContainsKey('vault-editor.exe') -or
+              $payloadNames -contains 'vault-editor.exe' -or
+              -not $manifest.Files.ContainsKey('vault-sqlite-connector.exe') -or
+              (Compare-Object $payloadNames @($manifest.Files.Keys) -CaseSensitive)) {
+            throw 'The manifest must match the editor-free payload and include the SQLite connector.'
+          }
+          $clientPins = New-ReleaseClientDigestRecord $stage
+          $expectedPins = '4D58434C01000000' + $manifest.Files['vault-desktop.exe'] +
+            $manifest.Files['vault-sqlite-connector.exe']
+          if ([BitConverter]::ToString($clientPins).Replace('-', '') -cne $expectedPins) {
+            throw 'The packaged client digest record does not match the release manifest.'
+          }
+          try {
+            & .\packaging\windows\Test-ReleasePayload.ps1 -PayloadDirectory $stage -ExpectedVersion 0.0.0 -Architecture $architecture -SignerSha256 ('00' * 32)
+          } catch {
+            if ($_.Exception.Message -eq 'A trusted, timestamped embedded signature is required: ReleaseManifest.psd1') {
+              return
+            }
+            throw
+          }
+          throw 'The release verifier incorrectly accepted an unsigned manifest.'
+  parser-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: rustup toolchain install nightly-2026-11-20 --profile minimal
+      - run: cargo +nightly-2026-11-20 install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo +nightly-2026-11-20 metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
+      - run: cargo +nightly-2026-11-20 fuzz run ipc -- -seed=42 -runs=10000 -max_len=71680
+      - run: cargo +nightly-2026-11-20 fuzz run storage -- -seed=42 -runs=10000 -max_len=131072

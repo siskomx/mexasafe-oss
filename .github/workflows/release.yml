@@ -1,0 +1,100 @@
+name: Release installer
+# Builds mexasafe-setup-<version>-x64.exe (ADR 0800) from a tagged commit.
+# Until the SignPath Foundation project exists (ADR 0782), the payload and
+# installer are signed with a throwaway test certificate made on the runner.
+# A tag publishes them as a GitHub release; install only on test machines.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
+      - name: Install WinFsp SDK headers
+        run: choco install winfsp -y --no-progress
+      - name: Resolve version
+        id: version
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build release binaries
+        run: >-
+          cargo build --workspace --locked --release --target x86_64-pc-windows-msvc
+          --features vault-service/winfsp-pilot
+          --bin vault-service --bin vault-approval --bin vault-cli --bin vault-desktop
+          --bin vault-sqlite-connector --bin vault-profile-runtime
+      - name: Build, sign and check the installer
+        shell: powershell
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Load the x64 MSVC environment for the Explorer DLL build.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2]) }
+          }
+          $explorer = @(& .\native\windows-explorer\Test-ExplorerNamespace.ps1 -BuildOnly)[-1]
+
+          # Throwaway test signer; its private key never leaves this runner.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Mexasafe CI Test Signing (not for distribution)' `
+            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(30)
+          $out = Join-Path $env:RUNNER_TEMP 'installer'
+          & .\native\windows-workspace\New-TestSignedSetup.ps1 -BuildDirectory target\x86_64-pc-windows-msvc\release `
+            -ExplorerDll (Join-Path $explorer 'MexasafeExplorer.dll') -OutputDirectory $out -Version $env:VERSION -Thumbprint $cert.Thumbprint
+          $cer = Join-Path $out 'mexasafe-ci-test-signer.cer'
+          Export-Certificate -Cert $cert -FilePath $cer -Type CERT | Out-Null
+
+          # Trust the test signer on this disposable runner only, then check the installer reports it.
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $record = Get-Content -LiteralPath (Join-Path $out 'setup.json') -Raw | ConvertFrom-Json
+          $info = & (Join-Path $out $record.Setup) info
+          if ($LASTEXITCODE) { throw "mexasafe-setup info exited $LASTEXITCODE" }
+          $info
+          if ($info -notcontains "Version: $env:VERSION" -or $info -notcontains "SignerSha256: $($record.SignerSha256)" -or
+              $info -notcontains "ManifestSha256: $($record.ManifestSha256)") {
+            throw 'The installer does not report the expected version, signer and manifest.'
+          }
+          "INSTALLER_DIR=$out" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mexasafe-setup-${{ steps.version.outputs.version }}-x64-test-signed
+          path: |
+            ${{ env.INSTALLER_DIR }}\mexasafe-setup-*.exe
+            ${{ env.INSTALLER_DIR }}\setup.json
+            ${{ env.INSTALLER_DIR }}\mexasafe-ci-test-signer.cer
+          if-no-files-found: error
+      - name: Publish the GitHub release
+        if: github.ref_type == 'tag'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $record = Get-Content -LiteralPath (Join-Path $env:INSTALLER_DIR 'setup.json') -Raw | ConvertFrom-Json
+          $notes = @"
+          Test-signed build of Mexasafe $env:VERSION for x64 Windows.
+
+          The installer and its payload are signed with a test certificate created for this build, not a publicly trusted one. Windows trusts it only after you import ``mexasafe-ci-test-signer.cer`` into Trusted Root Certification Authorities, so install it only on a test machine.
+
+          - Installer SHA-256: ``$($record.SetupSha256)``
+          - Signer SHA-256 (pass to ``setup --signer-sha256``): ``$($record.SignerSha256)``
+          - Manifest SHA-256: ``$($record.ManifestSha256)``
+          "@
+          $files = Get-ChildItem -LiteralPath $env:INSTALLER_DIR -File | ForEach-Object FullName
+          gh release create $env:GITHUB_REF_NAME @files --title "Mexasafe $env:VERSION" --notes $notes --verify-tag
+          if ($LASTEXITCODE) { throw "gh release create exited $LASTEXITCODE" }

@@ -1,0 +1,19 @@
+# Excel Contained profile using an administrator-managed Office 16.0 policy.
+document-profile-isolation	@profile@	contained
+document-profile-arg	@profile@	/x
+document-profile-environment	@profile@	workspace-temp
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\security	vbawarnings	dword	4
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\security	disablealladdins	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\security\trusted locations	alllocationsdisabled	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\security\trusted documents	disabletrusteddocuments	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\security	xl4macrooff	dword	1
+document-profile-setting	@profile@	Software\Policies\Microsoft\Office\16.0\excel\options	autorecoverpath	expandable-string	%TEMP%
+# The file types Excel lists for; other files do not offer Excel.
+document-profile-file-type	@profile@	.xlsx
+document-profile-file-type	@profile@	.xlsm
+document-profile-file-type	@profile@	.xlsb
+document-profile-file-type	@profile@	.xls
+document-profile-file-type	@profile@	.xltx
+document-profile-file-type	@profile@	.xltm
+document-profile-file-type	@profile@	.xlt
+document-profile-file-type	@profile@	.csv

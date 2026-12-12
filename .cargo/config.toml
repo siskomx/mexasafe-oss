@@ -1,0 +1,3 @@
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+# The Windows payload runs on clean systems without a separate MSVC redist.
+rustflags = ["-C", "target-feature=+crt-static"]

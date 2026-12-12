@@ -1,0 +1,5 @@
+Windows 11 x64, build 26200, with an enrolled USB FIDO key
+
+The unsigned Windows pilot verified hardware-key approval and displayed real filenames in the restricted Local vault. The approved driverless app reopened the exact saved test version.
+
+This is a development observation for the tested PC and key. Production qualification by Windows update, key model, and firmware is pending.

@@ -1,0 +1,47 @@
+[Version]
+Signature = "$Windows NT$"
+Class = Virtualization
+ClassGuid = {f75a86c0-10d8-4c3a-b233-ed60e4cdfaac}
+Provider = %Provider%
+DriverVer = @DATE@,@VERSION@
+CatalogFile = MexasafeWorkspace.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %PackageName%,,,
+
+[SourceDisksFiles]
+MexasafeWorkspace.sys = 1,,
+
+[DestinationDirs]
+Workspace.Files = 13
+
+[DefaultInstall.NT@ARCH@]
+CopyFiles = Workspace.Files
+
+[DefaultInstall.NT@ARCH@.Services]
+AddService = MexasafeWorkspace,,Workspace.Service
+
+[Workspace.Service]
+DisplayName = %PackageName%
+Description = %PackageName%
+ServiceBinary = %13%\MexasafeWorkspace.sys
+Dependencies = FltMgr
+ServiceType = 2
+StartType = 3
+ErrorControl = 1
+LoadOrderGroup = "FSFilter Virtualization"
+AddReg = Workspace.Registry
+
+[Workspace.Registry]
+HKR,"Parameters\Instances","DefaultInstance",0x00000000,%InstanceName%
+HKR,"Parameters\Instances\MexasafeWorkspace Instance","Altitude",0x00000000,"@ALTITUDE@"
+HKR,"Parameters\Instances\MexasafeWorkspace Instance","Flags",0x00010001,0x1
+
+[Workspace.Files]
+MexasafeWorkspace.sys
+
+[Strings]
+Provider = "Mexasafe"
+PackageName = "Mexasafe Workspace Filter"
+InstanceName = "MexasafeWorkspace Instance"

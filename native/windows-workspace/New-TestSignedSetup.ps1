@@ -1,0 +1,81 @@
+<#
+.SYNOPSIS
+Builds a test-signed mexasafe-setup.exe (release format 7, ADR 0800) for owner testing.
+
+.DESCRIPTION
+Signs the seven x64 payload images with a self-signed test certificate from the
+current user's store, writes and signs ReleaseManifest.psd1 (format 7), builds
+vault-setup with that payload embedded and signs the resulting installer. Every
+signature is timestamped. The installer runs only where the test certificate is
+trusted. Production releases are signed through the approved release signer.
+This build-side script is not part of the release.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $BuildDirectory,
+    [Parameter(Mandatory)] [string] $ExplorerDll,
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [Parameter(Mandatory)] [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z')] [string] $Version,
+    [Parameter(Mandatory)] [ValidatePattern('\A[0-9A-Fa-f]{40}\z')] [string] $Thumbprint,
+    [uri] $TimestampServer = 'http://timestamp.digicert.com'
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint"
+if (-not $certificate.HasPrivateKey) { throw 'The test signing certificate has no private key.' }
+if (Test-Path -LiteralPath $OutputDirectory) { throw 'The output directory already exists.' }
+$payload = New-Item -ItemType Directory -Path (Join-Path $OutputDirectory 'payload')
+
+# Same order as vault-setup's manifest::PAYLOAD_NAMES.
+$names = 'vault-service.exe', 'vault-approval.exe', 'vault-cli.exe', 'vault-desktop.exe',
+    'vault-sqlite-connector.exe', 'MexasafeExplorer.dll', 'vault-profile-runtime.exe'
+
+function Set-TestSignature([string] $Path) {
+    $result = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $certificate -HashAlgorithm SHA256 `
+        -TimestampServer $TimestampServer.AbsoluteUri
+    if ($null -eq $result.SignerCertificate -or $null -eq $result.TimeStamperCertificate) {
+        throw "Signing or timestamping failed: $Path ($($result.StatusMessage))"
+    }
+}
+
+$lines = @('@{', '    Format = 7', "    Version = '$Version'", "    Architecture = 'x64'", '    Files = @{')
+foreach ($name in $names) {
+    $source = if ($name -ceq 'MexasafeExplorer.dll') { $ExplorerDll } else { Join-Path $BuildDirectory $name }
+    $target = Join-Path $payload.FullName $name
+    Copy-Item -LiteralPath $source -Destination $target
+    Set-TestSignature $target
+    $lines += "        '$name' = '$((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)'"
+}
+$lines += @('    }', '}', '')
+$manifest = Join-Path $payload.FullName 'ReleaseManifest.psd1'
+[IO.File]::WriteAllText($manifest, ($lines -join "`r`n"), [Text.Encoding]::ASCII)
+Set-TestSignature $manifest
+
+$env:MEXASAFE_SETUP_PAYLOAD = $payload.FullName
+try {
+    # Cargo reports progress on stderr, which Windows PowerShell 5.1 would treat as an error.
+    $ErrorActionPreference = 'Continue'
+    & cargo build --manifest-path (Join-Path $repo 'Cargo.toml') --locked --release --target x86_64-pc-windows-msvc -p vault-setup 2>&1 |
+        Write-Host
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE) { throw "cargo build exited $LASTEXITCODE" }
+} finally {
+    Remove-Item Env:\MEXASAFE_SETUP_PAYLOAD
+}
+$setup = Join-Path $OutputDirectory "mexasafe-setup-$Version-x64.exe"
+Copy-Item -LiteralPath (Join-Path $repo 'target\x86_64-pc-windows-msvc\release\mexasafe-setup.exe') -Destination $setup
+Set-TestSignature $setup
+
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $signer = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '') } finally { $sha.Dispose() }
+[ordered]@{
+    Version = $Version
+    Format = 7
+    Architecture = 'x64'
+    Setup = Split-Path -Leaf $setup
+    SetupSha256 = (Get-FileHash -LiteralPath $setup).Hash
+    SignerSha256 = $signer
+    ManifestSha256 = (Get-FileHash -LiteralPath $manifest).Hash
+    TestSigned = $true
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'setup.json') -Encoding UTF8
+Get-Content -LiteralPath (Join-Path $OutputDirectory 'setup.json')
