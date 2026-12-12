@@ -1,14 +1,28 @@
 name: Release installer
-# Builds mexasafe-setup-<version>-x64.exe (ADR 0800) from a tagged commit.
-# Until the SignPath Foundation project exists (ADR 0782), the payload and
-# installer are signed with a throwaway test certificate made on the runner.
-# A tag publishes them as a GitHub release; install only on test machines.
+# Builds mexasafe-setup-<version>-x64.exe (ADR 0800) and publishes it as a
+# GitHub release. Run it from the Actions tab and pick a bump: it raises the
+# Cargo version above the newest release tag, commits, tags and builds. A
+# hand-pushed v<version> tag must be newer than every earlier tag.
+#
+# Until the SignPath Foundation project exists (ADR 0782), releases are signed
+# with the test certificate in the MEXASAFE_TEST_SIGNING_PFX secret, so every
+# release has the same signer and `mexasafe-setup update` works between them.
+# Without the secret a throwaway certificate is made for that run.
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   installer:
     runs-on: windows-latest
@@ -17,19 +31,64 @@ jobs:
       RUSTUP_TOOLCHAIN: 1.89.0-x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
       - run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
-      - name: Install WinFsp SDK headers
-        run: choco install winfsp -y --no-progress
-      - name: Resolve version
+      - name: Resolve and order the version
         id: version
         shell: powershell
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $version."
+          $tags = @(git tag --list 'v*.*.*' | Where-Object { $_ -match '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' } |
+            ForEach-Object { [version] $_.Substring(1) } | Sort-Object)
+          $cargo = [version] (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = [version] $env:GITHUB_REF_NAME.Substring(1)
+            if ($cargo -ne $version) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $cargo." }
+            $older = @($tags | Where-Object { $_ -ne $version })
+            if ($older.Count -and $version -le $older[-1]) { throw "v$version must be newer than v$($older[-1])." }
+          } else {
+            if ($env:GITHUB_REF_NAME -cne 'main') { throw 'Prepare releases from main.' }
+            if (-not $tags.Count -or $cargo -gt $tags[-1]) {
+              # Cargo already carries an unreleased, newer version: release it as is.
+              $version = $cargo
+            } else {
+              $last = $tags[-1]
+              $version = switch ($env:BUMP) {
+                'major' { [version]::new($last.Major + 1, 0, 0) }
+                'minor' { [version]::new($last.Major, $last.Minor + 1, 0) }
+                default { [version]::new($last.Major, $last.Minor, $last.Build + 1) }
+              }
+              $old = [regex]::Escape("$cargo")
+              $toml = [IO.File]::ReadAllText("$PWD\Cargo.toml")
+              $toml = [regex]::Replace($toml, "(?m)(\[workspace\.package\]\r?\nversion = )`"$old`"", "`${1}`"$version`"")
+              [IO.File]::WriteAllText("$PWD\Cargo.toml", $toml)
+              foreach ($lock in 'Cargo.lock', 'fuzz\Cargo.lock') {
+                $text = [IO.File]::ReadAllText("$PWD\$lock")
+                $text = [regex]::Replace($text, "(name = `"vault-[a-z]+`"\r?\nversion = )`"$old`"", "`${1}`"$version`"")
+                [IO.File]::WriteAllText("$PWD\$lock", $text)
+              }
+              $raised = [version] (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+              if ($LASTEXITCODE -or $raised -ne $version) { throw 'Cargo.toml or Cargo.lock does not carry the raised version.' }
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -q -am "Release $version"
+              if ($LASTEXITCODE) { throw 'Committing the raised version failed.' }
+            }
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "v$version" -m "Mexasafe $version"
+            git push origin HEAD:main "v$version"
+            if ($LASTEXITCODE) { throw 'Pushing the release commit and tag failed.' }
           }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          $previous = @($tags | Where-Object { $_ -lt $version })
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "version=$version"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "tag=v$version"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "previous=$(if ($previous.Count) { "v$($previous[-1])" })"
+      - name: Install WinFsp SDK headers
+        run: choco install winfsp -y --no-progress
       - name: Build release binaries
         run: >-
           cargo build --workspace --locked --release --target x86_64-pc-windows-msvc
@@ -40,6 +99,8 @@ jobs:
         shell: powershell
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SIGNING_PFX: ${{ secrets.MEXASAFE_TEST_SIGNING_PFX }}
+          SIGNING_PASSWORD: ${{ secrets.MEXASAFE_TEST_SIGNING_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
           # Load the x64 MSVC environment for the Explorer DLL build.
@@ -49,13 +110,25 @@ jobs:
           }
           $explorer = @(& .\native\windows-explorer\Test-ExplorerNamespace.ps1 -BuildOnly)[-1]
 
-          # Throwaway test signer; its private key never leaves this runner.
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Mexasafe CI Test Signing (not for distribution)' `
-            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(30)
+          if ($env:SIGNING_PFX) {
+            # The stable test signer shared by every release.
+            $pfx = Join-Path $env:RUNNER_TEMP 'signer.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX))
+            try {
+              $password = ConvertTo-SecureString $env:SIGNING_PASSWORD -AsPlainText -Force
+              $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            } finally { Remove-Item -LiteralPath $pfx }
+            $stable = $true
+          } else {
+            # Throwaway test signer; its private key never leaves this runner.
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Mexasafe CI Test Signing (not for distribution)' `
+              -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(30)
+            $stable = $false
+          }
           $out = Join-Path $env:RUNNER_TEMP 'installer'
           & .\native\windows-workspace\New-TestSignedSetup.ps1 -BuildDirectory target\x86_64-pc-windows-msvc\release `
             -ExplorerDll (Join-Path $explorer 'MexasafeExplorer.dll') -OutputDirectory $out -Version $env:VERSION -Thumbprint $cert.Thumbprint
-          $cer = Join-Path $out 'mexasafe-ci-test-signer.cer'
+          $cer = Join-Path $out 'mexasafe-test-signer.cer'
           Export-Certificate -Cert $cert -FilePath $cer -Type CERT | Out-Null
 
           # Trust the test signer on this disposable runner only, then check the installer reports it.
@@ -68,33 +141,46 @@ jobs:
               $info -notcontains "ManifestSha256: $($record.ManifestSha256)") {
             throw 'The installer does not report the expected version, signer and manifest.'
           }
-          "INSTALLER_DIR=$out" >> $env:GITHUB_ENV
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding ascii -Value "INSTALLER_DIR=$out"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding ascii -Value "STABLE_SIGNER=$stable"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mexasafe-setup-${{ steps.version.outputs.version }}-x64-test-signed
           path: |
             ${{ env.INSTALLER_DIR }}\mexasafe-setup-*.exe
             ${{ env.INSTALLER_DIR }}\setup.json
-            ${{ env.INSTALLER_DIR }}\mexasafe-ci-test-signer.cer
+            ${{ env.INSTALLER_DIR }}\mexasafe-test-signer.cer
           if-no-files-found: error
       - name: Publish the GitHub release
-        if: github.ref_type == 'tag'
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
           $ErrorActionPreference = 'Stop'
           $record = Get-Content -LiteralPath (Join-Path $env:INSTALLER_DIR 'setup.json') -Raw | ConvertFrom-Json
+          $setup = $record.Setup
+          $signer = if ($env:STABLE_SIGNER -eq 'True') {
+            'It uses the Mexasafe test signer shared by test releases.'
+          } else {
+            'Its certificate was made for this build only, so updating from an earlier release also needs `--installed-signer-sha256 <earlier signer>` and this `.cer` trusted first.'
+          }
           $notes = @"
           Test-signed build of Mexasafe $env:VERSION for x64 Windows.
 
-          The installer and its payload are signed with a test certificate created for this build, not a publicly trusted one. Windows trusts it only after you import ``mexasafe-ci-test-signer.cer`` into Trusted Root Certification Authorities, so install it only on a test machine.
+          The installer and its payload use a test certificate, not a publicly trusted one. Windows trusts it only after you import ``mexasafe-test-signer.cer`` into Trusted Root Certification Authorities, so install it only on a test machine. $signer
+
+          **New installation** (elevated prompt): ``.\$setup setup --signer-sha256 $($record.SignerSha256)``
+
+          **Update an installed Mexasafe** (elevated prompt): ``.\$setup update --signer-sha256 $($record.SignerSha256)``. The service restarts, so open protected folders lock. If the update stops, run the same command again to resume, or add ``--cancel`` to go back to the installed release.
 
           - Installer SHA-256: ``$($record.SetupSha256)``
-          - Signer SHA-256 (pass to ``setup --signer-sha256``): ``$($record.SignerSha256)``
+          - Signer SHA-256: ``$($record.SignerSha256)``
           - Manifest SHA-256: ``$($record.ManifestSha256)``
           "@
           $files = Get-ChildItem -LiteralPath $env:INSTALLER_DIR -File | ForEach-Object FullName
-          gh release create $env:GITHUB_REF_NAME @files --title "Mexasafe $env:VERSION" --notes $notes --verify-tag
+          $range = if ($env:PREVIOUS) { @('--notes-start-tag', $env:PREVIOUS) } else { @() }
+          gh release create $env:TAG @files --title "Mexasafe $env:VERSION" --notes $notes --generate-notes @range --verify-tag --latest
           if ($LASTEXITCODE) { throw "gh release create exited $LASTEXITCODE" }

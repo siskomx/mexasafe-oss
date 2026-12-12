@@ -19,12 +19,31 @@ The pinned toolchain installs rustfmt and Clippy.
 
 ## Releases
 
-Each `v<version>` tag runs `.github/workflows/release.yml`, which builds
-`mexasafe-setup-<version>-x64.exe` and publishes it with `setup.json` and the
-signer certificate as a GitHub release. Until the SignPath application is
-accepted, releases are signed with a test certificate created for that run.
-Windows trusts the installer only after you import that `.cer` file, so
-install it only on a test machine.
+Run **Release installer** from the Actions tab on `main` and pick `patch`,
+`minor` or `major`. The workflow raises the Cargo version above the newest
+`v*` tag, commits and tags it, builds `mexasafe-setup-<version>-x64.exe` and
+publishes it with `setup.json` and the signer certificate as the latest GitHub
+release. A hand-pushed tag must match the Cargo version and be newer than every
+earlier tag, so releases always go up.
+
+Until the SignPath application is accepted, releases are signed with a test
+certificate, so install them only on a test machine after importing its
+`.cer` file. Every release uses the same test signer when the
+`MEXASAFE_TEST_SIGNING_PFX` and `MEXASAFE_TEST_SIGNING_PASSWORD` secrets are
+set; otherwise each run makes its own.
+
+To update an installed Mexasafe, download the newer installer and run, from
+an elevated prompt:
+
+```powershell
+.\mexasafe-setup-<version>-x64.exe update --signer-sha256 <SignerSha256 from setup.json>
+```
+
+The update only accepts a newer version. It stops the service, so open
+protected folders lock, swaps the program files and keeps the vault, policy
+and keys. If it stops part way, run the same command again to resume, or add
+`--cancel` to return to the installed release. When the new release has a
+different signer, also pass `--installed-signer-sha256 <old signer>`.
 
 ## Code signing policy
 
