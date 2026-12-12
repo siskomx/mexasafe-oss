@@ -22,21 +22,28 @@ The pinned toolchain installs rustfmt and Clippy.
 Run **Release installer** from the Actions tab on `main` and pick `patch`,
 `minor` or `major`. The workflow raises the Cargo version above the newest
 `v*` tag, commits and tags it, builds `mexasafe-setup-<version>-x64.exe` and
-publishes it with `setup.json` and the signer certificate as the latest GitHub
-release. A hand-pushed tag must match the Cargo version and be newer than every
+publishes it as the latest GitHub release. A hand-pushed tag must match the Cargo version and be newer than every
 earlier tag, so releases always go up.
 
-Until the SignPath application is accepted, releases are signed with a test
-certificate, so install them only on a test machine after importing its
-`.cer` file. Every release uses the same test signer when the
-`MEXASAFE_TEST_SIGNING_PFX` and `MEXASAFE_TEST_SIGNING_PASSWORD` secrets are
-set; otherwise each run makes its own.
+Each release is one file, `mexasafe-setup-<version>-x64.exe`. It carries the
+signed Mexasafe programs, the unmodified WinFsp 2.2 installer, which setup
+runs when WinFsp is missing, and, until the SignPath application is accepted,
+its public test certificate. A test-signed setup adds that certificate to the
+PC's trusted roots only when `--signer-sha256` matches it, and uninstall
+removes it again. Install test-signed releases only on a test machine. Every
+release uses the same test signer when the `MEXASAFE_TEST_SIGNING_PFX` and
+`MEXASAFE_TEST_SIGNING_PASSWORD` secrets are set.
 
-To update an installed Mexasafe, download the newer installer and run, from
-an elevated prompt:
+From an elevated prompt, install with:
 
 ```powershell
-.\mexasafe-setup-<version>-x64.exe update --signer-sha256 <SignerSha256 from setup.json>
+.\mexasafe-setup-<version>-x64.exe setup --signer-sha256 <SignerSha256 from the release page>
+```
+
+To update an installed Mexasafe, download the newer installer and run:
+
+```powershell
+.\mexasafe-setup-<version>-x64.exe update --signer-sha256 <SignerSha256 from the release page>
 ```
 
 The update only accepts a newer version. It stops the service, so open

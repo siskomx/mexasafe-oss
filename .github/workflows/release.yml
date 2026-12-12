@@ -7,7 +7,9 @@ name: Release installer
 # Until the SignPath Foundation project exists (ADR 0782), releases are signed
 # with the test certificate in the MEXASAFE_TEST_SIGNING_PFX secret, so every
 # release has the same signer and `mexasafe-setup update` works between them.
-# Without the secret a throwaway certificate is made for that run.
+# Without the secret a throwaway certificate is made for that run. The one
+# installer carries the public test certificate and the pinned upstream WinFsp
+# MSI; setup trusts the certificate only under --signer-sha256 (ADR 0819).
 on:
   push:
     tags: ['v*.*.*']
@@ -87,8 +89,19 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "version=$version"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "tag=v$version"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding ascii -Value "previous=$(if ($previous.Count) { "v$($previous[-1])" })"
-      - name: Install WinFsp SDK headers
-        run: choco install winfsp -y --no-progress
+      - name: Fetch the pinned WinFsp installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'winfsp-2.2.26323.msi'
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
+          if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne '36CE01F9EEDBBE6842B7FB4BEDC79D7D4F71983E8ACEB6877B46A07B331C7E19') {
+            throw 'The WinFsp installer does not match its pinned SHA-256.'
+          }
+          # Install it here with every feature for the SDK headers the build needs.
+          $process = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', 'ADDLOCAL=ALL') -Wait -PassThru
+          if ($process.ExitCode -notin 0, 3010) { throw "WinFsp installer exited $($process.ExitCode)" }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding ascii -Value "WINFSP_MSI=$msi"
       - name: Build release binaries
         run: >-
           cargo build --workspace --locked --release --target x86_64-pc-windows-msvc
@@ -127,9 +140,8 @@ jobs:
           }
           $out = Join-Path $env:RUNNER_TEMP 'installer'
           & .\native\windows-workspace\New-TestSignedSetup.ps1 -BuildDirectory target\x86_64-pc-windows-msvc\release `
-            -ExplorerDll (Join-Path $explorer 'MexasafeExplorer.dll') -OutputDirectory $out -Version $env:VERSION -Thumbprint $cert.Thumbprint
-          $cer = Join-Path $out 'mexasafe-test-signer.cer'
-          Export-Certificate -Cert $cert -FilePath $cer -Type CERT | Out-Null
+            -ExplorerDll (Join-Path $explorer 'MexasafeExplorer.dll') -OutputDirectory $out -Version $env:VERSION -Thumbprint $cert.Thumbprint -WinFspMsi $env:WINFSP_MSI
+          $cer = Join-Path $out 'test-signer.cer'
 
           # Trust the test signer on this disposable runner only, then check the installer reports it.
           Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
@@ -138,8 +150,9 @@ jobs:
           if ($LASTEXITCODE) { throw "mexasafe-setup info exited $LASTEXITCODE" }
           $info
           if ($info -notcontains "Version: $env:VERSION" -or $info -notcontains "SignerSha256: $($record.SignerSha256)" -or
-              $info -notcontains "ManifestSha256: $($record.ManifestSha256)") {
-            throw 'The installer does not report the expected version, signer and manifest.'
+              $info -notcontains "ManifestSha256: $($record.ManifestSha256)" -or
+              $info -notcontains "TestSignerSha256: $($record.SignerSha256)" -or $info -notcontains 'WinFsp installer: included') {
+            throw 'The installer does not report the expected version, signer, manifest, test signer and WinFsp.'
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Encoding ascii -Value "INSTALLER_DIR=$out"
           Add-Content -LiteralPath $env:GITHUB_ENV -Encoding ascii -Value "STABLE_SIGNER=$stable"
@@ -149,7 +162,6 @@ jobs:
           path: |
             ${{ env.INSTALLER_DIR }}\mexasafe-setup-*.exe
             ${{ env.INSTALLER_DIR }}\setup.json
-            ${{ env.INSTALLER_DIR }}\mexasafe-test-signer.cer
           if-no-files-found: error
       - name: Publish the GitHub release
         shell: powershell
@@ -162,25 +174,23 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $record = Get-Content -LiteralPath (Join-Path $env:INSTALLER_DIR 'setup.json') -Raw | ConvertFrom-Json
           $setup = $record.Setup
-          $signer = if ($env:STABLE_SIGNER -eq 'True') {
-            'It uses the Mexasafe test signer shared by test releases.'
-          } else {
-            'Its certificate was made for this build only, so updating from an earlier release also needs `--installed-signer-sha256 <earlier signer>` and this `.cer` trusted first.'
+          $update = if ($env:STABLE_SIGNER -eq 'True') { '' } else {
+            ' This build has its own test signer, so an update from an earlier release also needs `--installed-signer-sha256 <earlier SignerSha256>`.'
           }
           $notes = @"
-          Test-signed build of Mexasafe $env:VERSION for x64 Windows.
+          Mexasafe $env:VERSION for x64 Windows: one installer with everything it needs.
 
-          The installer and its payload use a test certificate, not a publicly trusted one. Windows trusts it only after you import ``mexasafe-test-signer.cer`` into Trusted Root Certification Authorities, so install it only on a test machine. $signer
+          Run it from an elevated prompt. Setup installs WinFsp 2.2 if it is missing, and because this is a test-signed build it first adds its own test signer to this PC's trusted roots, but only when ``--signer-sha256`` matches it. Uninstall removes that trust. Install it only on a test machine until releases carry a publicly trusted signature.
 
-          **New installation** (elevated prompt): ``.\$setup setup --signer-sha256 $($record.SignerSha256)``
+          **New installation:** ``.\$setup setup --signer-sha256 $($record.SignerSha256)``
 
-          **Update an installed Mexasafe** (elevated prompt): ``.\$setup update --signer-sha256 $($record.SignerSha256)``. The service restarts, so open protected folders lock. If the update stops, run the same command again to resume, or add ``--cancel`` to go back to the installed release.
+          **Update an installed Mexasafe:** ``.\$setup update --signer-sha256 $($record.SignerSha256)``. The service restarts, so open protected folders lock. If the update stops, run the same command again to resume, or add ``--cancel`` to go back to the installed release.$update
 
           - Installer SHA-256: ``$($record.SetupSha256)``
           - Signer SHA-256: ``$($record.SignerSha256)``
           - Manifest SHA-256: ``$($record.ManifestSha256)``
           "@
-          $files = Get-ChildItem -LiteralPath $env:INSTALLER_DIR -File | ForEach-Object FullName
+          $files = @(Join-Path $env:INSTALLER_DIR $setup)
           $range = if ($env:PREVIOUS) { @('--notes-start-tag', $env:PREVIOUS) } else { @() }
           gh release create $env:TAG @files --title "Mexasafe $env:VERSION" --notes $notes --generate-notes @range --verify-tag --latest
           if ($LASTEXITCODE) { throw "gh release create exited $LASTEXITCODE" }
