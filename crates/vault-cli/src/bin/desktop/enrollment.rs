@@ -15,17 +15,15 @@ use vault_protocol::{
     RequestId, VaultId,
     broker::{OpenState, enrollment::State},
 };
-use windows_sys::{
-    Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::{
-            Controls::{
-                TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON, TDE_CONTENT,
-                TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_POSITION_RELATIVE_TO_WINDOW,
-                TDF_USE_COMMAND_LINKS, TDM_SET_ELEMENT_TEXT, TDN_TIMER, TaskDialogIndirect,
-            },
-            WindowsAndMessaging::{IDCANCEL, SendMessageW},
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::{
+        Controls::{
+            TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON, TDE_CONTENT,
+            TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_POSITION_RELATIVE_TO_WINDOW,
+            TDF_USE_COMMAND_LINKS, TDM_SET_ELEMENT_TEXT, TDN_TIMER, TaskDialogIndirect,
         },
+        WindowsAndMessaging::{IDCANCEL, SendMessageW},
     },
 };
 
@@ -48,9 +46,15 @@ pub(super) fn association_needed() -> &'static str {
 
 pub(super) fn key_removed_message(state: OpenState) -> &'static str {
     if state == OpenState::KeyRemovedWithUnsavedChanges {
-        tr("Security key removed. Edits after the last save or checkpoint were discarded. Reconnect and verify to continue.", "Llave retirada. Se descartaron los cambios posteriores al último guardado o punto de control. Vuelve a conectar la llave y verifica tu identidad para continuar.")
+        tr(
+            "Security key removed. Edits after the last save or checkpoint were discarded. Reconnect and verify to continue.",
+            "Llave retirada. Se descartaron los cambios posteriores al último guardado o punto de control. Vuelve a conectar la llave y verifica tu identidad para continuar.",
+        )
     } else {
-        tr("Security key removed. Reconnect and verify to request access again.", "Llave retirada. Vuelve a conectarla y verifica tu identidad para solicitar acceso de nuevo.")
+        tr(
+            "Security key removed. Reconnect and verify to request access again.",
+            "Llave retirada. Vuelve a conectarla y verifica tu identidad para solicitar acceso de nuevo.",
+        )
     }
 }
 
@@ -78,16 +82,28 @@ pub(super) fn reconnect_for_access(
     const RECONNECT: i32 = 1325;
     let (heading, content) = match state {
         OpenState::KeyMonitoringNeeded => (
-            localized_wide!("Reconnect your security key", "Vuelve a conectar tu llave de seguridad"),
-            tr("Plug in your security key and choose Use the connected key in Security keys to keep opening this folder.", "Conecta la llave y elige Usar la llave conectada en Llaves de seguridad para volver a abrir esta carpeta."),
+            localized_wide!(
+                "Reconnect your security key",
+                "Vuelve a conectar tu llave de seguridad"
+            ),
+            tr(
+                "Plug in your security key and choose Use the connected key in Security keys to keep opening this folder.",
+                "Conecta la llave y elige Usar la llave conectada en Llaves de seguridad para volver a abrir esta carpeta.",
+            ),
         ),
         OpenState::KeyRemovedWithUnsavedChanges => (
             localized_wide!("Security key removed", "Llave de seguridad retirada"),
-            tr("The session ended. Edits after the last save or checkpoint were discarded. Reconnect your security key before continuing.", "La sesión terminó. Se descartaron los cambios posteriores al último guardado o punto de control. Vuelve a conectar la llave para continuar."),
+            tr(
+                "The session ended. Edits after the last save or checkpoint were discarded. Reconnect your security key before continuing.",
+                "La sesión terminó. Se descartaron los cambios posteriores al último guardado o punto de control. Vuelve a conectar la llave para continuar.",
+            ),
         ),
         _ => (
             localized_wide!("Security key removed", "Llave de seguridad retirada"),
-            tr("The session ended. Reconnect your security key to request access again.", "La sesión terminó. Vuelve a conectar la llave para solicitar acceso de nuevo."),
+            tr(
+                "The session ended. Reconnect your security key to request access again.",
+                "La sesión terminó. Vuelve a conectar la llave para solicitar acceso de nuevo.",
+            ),
         ),
     };
     action_cards(
@@ -107,7 +123,9 @@ pub(super) fn reconnect_for_access(
     })
 }
 
-fn title() -> *const u16 { localized_wide!("Mexasafe · Security keys", "Mexasafe · Llaves de seguridad") }
+fn title() -> *const u16 {
+    localized_wide!("Mexasafe · Security keys", "Mexasafe · Llaves de seguridad")
+}
 const CHOOSE_VAULT: i32 = 1319;
 const ENROLL: i32 = 1320;
 const CHECK: i32 = 1321;
@@ -138,30 +156,48 @@ pub(super) fn choose(
     let check_setup = || {
         task_button(
             CHECK,
-            localized_wide!("Check key setup status\nEnter the request number from an earlier setup.", "Consultar el registro de la llave\nIngresa el número de una solicitud anterior."),
+            localized_wide!(
+                "Check key setup status\nEnter the request number from an earlier setup.",
+                "Consultar el registro de la llave\nIngresa el número de una solicitud anterior."
+            ),
         )
     };
     let buttons = [
         task_button(
             ENROLL,
-            localized_wide!("Set up a security key\nRegister a key for this vault.", "Configurar una llave de seguridad\nRegistra una llave para esta bóveda."),
+            localized_wide!(
+                "Set up a security key\nRegister a key for this vault.",
+                "Configurar una llave de seguridad\nRegistra una llave para esta bóveda."
+            ),
         ),
         task_button(
             ASSOCIATE,
-            localized_wide!("Use the connected key\nLet Mexasafe lock the vault when this key is removed.", "Usar la llave conectada\nPermite que Mexasafe bloquee la bóveda al retirar esta llave."),
+            localized_wide!(
+                "Use the connected key\nLet Mexasafe lock the vault when this key is removed.",
+                "Usar la llave conectada\nPermite que Mexasafe bloquee la bóveda al retirar esta llave."
+            ),
         ),
         task_button(
             ASSOCIATE_ASSISTED,
-            localized_wide!("Use the connected key with administrator help\nFor keys that need an administrator's approval.", "Usar la llave con ayuda del administrador\nPara llaves que requieren su aprobación."),
+            localized_wide!(
+                "Use the connected key with administrator help\nFor keys that need an administrator's approval.",
+                "Usar la llave con ayuda del administrador\nPara llaves que requieren su aprobación."
+            ),
         ),
         check_setup(),
         task_button(
             RECOVER,
-            localized_wide!("Replace a lost security key\nUse your recovery package to set up a new key.", "Reemplazar una llave perdida\nUsa tu paquete de recuperación para registrar una llave nueva."),
+            localized_wide!(
+                "Replace a lost security key\nUse your recovery package to set up a new key.",
+                "Reemplazar una llave perdida\nUsa tu paquete de recuperación para registrar una llave nueva."
+            ),
         ),
         task_button(
             CHECK_RECOVERY,
-            localized_wide!("Check key replacement status\nSee how a key replacement is going, or continue one that stopped.", "Consultar el reemplazo de llave\nRevisa el avance o continúa un reemplazo interrumpido."),
+            localized_wide!(
+                "Check key replacement status\nSee how a key replacement is going, or continue one that stopped.",
+                "Consultar el reemplazo de llave\nRevisa el avance o continúa un reemplazo interrumpido."
+            ),
         ),
     ];
     let selection = match vault {
@@ -191,11 +227,17 @@ pub(super) fn choose(
     match selection {
         CHOOSE_VAULT if vault.is_none() => Ok(Some(Action::ChooseVault)),
         ENROLL => {
-            let vault = vault.ok_or(crate::window::home::tr("Choose a vault before setting up a key.", "Elige una bóveda antes de registrar una llave."))?;
+            let vault = vault.ok_or(crate::window::home::tr(
+                "Choose a vault before setting up a key.",
+                "Elige una bóveda antes de registrar una llave.",
+            ))?;
             Ok(Some(Action::Enroll(vault)))
         }
         ASSOCIATE | ASSOCIATE_ASSISTED => {
-            let vault = vault.ok_or(crate::window::home::tr("Choose a vault before associating your key.", "Elige una bóveda antes de vincular tu llave."))?;
+            let vault = vault.ok_or(crate::window::home::tr(
+                "Choose a vault before associating your key.",
+                "Elige una bóveda antes de vincular tu llave.",
+            ))?;
             Ok(Some(Action::SelectDevice {
                 vault,
                 assisted: selection == ASSOCIATE_ASSISTED,
@@ -221,16 +263,23 @@ pub(super) fn choose(
 #[ignore = "interactive Windows Spanish security-key chooser before selecting a vault"]
 fn unselected_key_chooser_fixture() {
     crate::window::home::in_language(true, || {
-        assert!(matches!(choose(null_mut(), None, None), Ok(Some(Action::ChooseVault))));
+        assert!(matches!(
+            choose(null_mut(), None, None),
+            Ok(Some(Action::ChooseVault))
+        ));
     });
 }
 
 fn monitoring_text(monitoring: Result<bool, &'static str>) -> &'static str {
     match monitoring {
-        Ok(true) => crate::window::home::tr("Your security key is connected. Removing it locks the vault.", "Tu llave está conectada. Retirarla bloquea la bóveda."),
-        Ok(false) => {
-            crate::window::home::tr("Your security key is not connected. Plug it in and choose Use the connected key.", "Conecta tu llave y elige Usar la llave conectada.")
-        }
+        Ok(true) => crate::window::home::tr(
+            "Your security key is connected. Removing it locks the vault.",
+            "Tu llave está conectada. Retirarla bloquea la bóveda.",
+        ),
+        Ok(false) => crate::window::home::tr(
+            "Your security key is not connected. Plug it in and choose Use the connected key.",
+            "Conecta tu llave y elige Usar la llave conectada.",
+        ),
         Err(reason) => reason,
     }
 }
@@ -248,7 +297,10 @@ fn choose_with_monitoring(
 ) -> Result<i32, &'static str> {
     let (stop, stopped) = mpsc::channel::<()>();
     let (send, updates) = mpsc::sync_channel(1);
-    let initial = monitoring.map_or(crate::window::home::tr("Checking your security key…", "Verificando tu llave…"), monitoring_text);
+    let initial = monitoring.map_or(
+        crate::window::home::tr("Checking your security key…", "Verificando tu llave…"),
+        monitoring_text,
+    );
     if thread::Builder::new()
         .name("mexasafe-key-monitor-view".into())
         .spawn(move || {
@@ -295,7 +347,10 @@ fn choose_with_monitoring(
     let result = unsafe { TaskDialogIndirect(&dialog, &mut choice, null_mut(), null_mut()) };
     drop(stop);
     if result < 0 {
-        return Err(tr("Could not display the security keys dialog.", "No se pudo abrir la ventana de llaves de seguridad."));
+        return Err(tr(
+            "Could not display the security keys dialog.",
+            "No se pudo abrir la ventana de llaves de seguridad.",
+        ));
     }
     Ok(choice)
 }
@@ -347,12 +402,16 @@ pub(super) fn choose_device(
     const MANUAL: i32 = 1325;
     const RESCAN: i32 = 1326;
     let message = match &devices {
-        Ok(devices) if devices.is_empty() => {
-            Some(crate::window::home::tr("Connect your external security key and scan again.", "Conecta tu llave externa y busca de nuevo."))
-        }
+        Ok(devices) if devices.is_empty() => Some(crate::window::home::tr(
+            "Connect your external security key and scan again.",
+            "Conecta tu llave externa y busca de nuevo.",
+        )),
         Err(reason) => Some(match *reason {
             devices::UNAVAILABLE => tr(reason, "Windows no pudo mostrar las llaves conectadas."),
-            devices::TOO_MANY => tr(reason, "Hay demasiadas llaves conectadas. Desconecta las que no uses y vuelve a intentarlo."),
+            devices::TOO_MANY => tr(
+                reason,
+                "Hay demasiadas llaves conectadas. Desconecta las que no uses y vuelve a intentarlo.",
+            ),
             _ => *reason,
         }),
         _ => None,
@@ -361,11 +420,17 @@ pub(super) fn choose_device(
         return match task_dialog(
             window,
             title(),
-            localized_wide!("Choose a connected security key", "Elige una llave de seguridad conectada"),
+            localized_wide!(
+                "Choose a connected security key",
+                "Elige una llave de seguridad conectada"
+            ),
             message,
             &[
                 task_button(RESCAN, localized_wide!("Scan again", "Buscar de nuevo")),
-                task_button(MANUAL, localized_wide!("Enter device path", "Ingresar ruta del dispositivo")),
+                task_button(
+                    MANUAL,
+                    localized_wide!("Enter device path", "Ingresar ruta del dispositivo"),
+                ),
             ],
             true,
         )? {
@@ -392,14 +457,22 @@ pub(super) fn choose_device(
             .collect();
         let has_more = offset + page.len() < devices.len();
         if has_more {
-            captions.push(crate::window::home::tr("More connected keys", "Más llaves conectadas").into());
+            captions.push(
+                crate::window::home::tr("More connected keys", "Más llaves conectadas").into(),
+            );
         }
         captions.push(tr("Scan again", "Buscar de nuevo").into());
         captions.push(tr("Enter device path", "Ingresar ruta del dispositivo").into());
         let Some(selected) = choose_option(
             window,
-            localized_wide!("Choose a connected security key", "Elige una llave de seguridad conectada"),
-            localized_wide!("Select your security key. If unsure, unplug other keys and scan again.", "Elige tu llave. Si tienes dudas, desconecta las demás y busca de nuevo."),
+            localized_wide!(
+                "Choose a connected security key",
+                "Elige una llave de seguridad conectada"
+            ),
+            localized_wide!(
+                "Select your security key. If unsure, unplug other keys and scan again.",
+                "Elige tu llave. Si tienes dudas, desconecta las demás y busca de nuevo."
+            ),
             &captions,
             None,
         )?

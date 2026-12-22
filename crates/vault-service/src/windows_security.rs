@@ -404,7 +404,10 @@ impl PinnedApplication {
     }
 
     /// New program grants require an identifiable publisher from the pinned leaf.
-    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
+    #[cfg_attr(
+        not(all(feature = "winfsp-pilot", mexasafe_native_workspace)),
+        allow(dead_code)
+    )]
     pub(crate) fn program_grant_signer(&self) -> io::Result<Option<[u8; 32]>> {
         self.verified_signer(true)
     }
@@ -520,14 +523,27 @@ unsafe fn authenticode_leaf_sha256(data: &WINTRUST_DATA, require_name: bool) -> 
             return None;
         }
         if require_name {
-            use windows_sys::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
+            use windows_sys::Win32::Security::Cryptography::{
+                CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+            };
             let mut name = [0u16; 512];
-            let n = CertGetNameStringW(leaf.pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0,
-                null_mut(), name.as_mut_ptr(), name.len() as u32) as usize;
-            if !(2..name.len()).contains(&n) { return None; }
+            let n = CertGetNameStringW(
+                leaf.pCert,
+                CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                0,
+                null_mut(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+            ) as usize;
+            if !(2..name.len()).contains(&n) {
+                return None;
+            }
             let name = String::from_utf16(&name[..n - 1]).ok()?;
-            if name.trim().is_empty() || name.chars().any(|c|
-                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+            if name.trim().is_empty()
+                || name.chars().any(|c| {
+                    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+            {
                 return None;
             }
         }
@@ -633,8 +649,17 @@ pub(crate) fn local_volume_allocation_unit(directory: &Path) -> io::Result<u64> 
     let mut sectors = 0;
     let mut sector_bytes = 0;
     // SAFETY: the path is terminated and the volume buffer and numeric outputs are writable.
-    if unsafe { GetVolumePathNameW(directory.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) } == 0
-        || unsafe { GetDiskFreeSpaceW(volume.as_ptr(), &mut sectors, &mut sector_bytes, null_mut(), null_mut()) } == 0
+    if unsafe { GetVolumePathNameW(directory.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) }
+        == 0
+        || unsafe {
+            GetDiskFreeSpaceW(
+                volume.as_ptr(),
+                &mut sectors,
+                &mut sector_bytes,
+                null_mut(),
+                null_mut(),
+            )
+        } == 0
     {
         return Err(io::Error::last_os_error());
     }

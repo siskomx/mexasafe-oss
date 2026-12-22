@@ -196,7 +196,11 @@ pub fn encode_contents(
         body.push(u8::from(page.more));
         body.push(page.entries.len() as u8);
         for item in page.entries {
-            body.push(u8::from(item.directory) | (u8::from(item.missing) << 1) | (u8::from(item.changed) << 2));
+            body.push(
+                u8::from(item.directory)
+                    | (u8::from(item.missing) << 1)
+                    | (u8::from(item.changed) << 2),
+            );
             body.extend(item.saved_at.map_or(0, NonZeroU64::get).to_le_bytes());
             body.extend((item.name.len() as u16).to_le_bytes());
             body.extend(item.name.as_bytes());

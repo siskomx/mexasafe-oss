@@ -66,13 +66,20 @@ pub(super) fn run(lookup: Lookup) -> ExitCode {
         Instant::now() + Duration::from_secs(5),
     ) {
         Ok(Ok(resource)) => {
-            println!("Protected sharing source {:032x}", u128::from_be_bytes(resource.0));
+            println!(
+                "Protected sharing source {:032x}",
+                u128::from_be_bytes(resource.0)
+            );
             return ExitCode::SUCCESS;
         }
         Ok(Err(Refusal::Denied)) => "The service refused this protected sharing source.",
-        Ok(Err(Refusal::Unavailable)) => "Protected sharing source lookup is temporarily unavailable.",
+        Ok(Err(Refusal::Unavailable)) => {
+            "Protected sharing source lookup is temporarily unavailable."
+        }
         Err(BrokerOpenError::Unconfirmed(_)) => "The service did not confirm the sharing source.",
-        Err(BrokerOpenError::BeforeSubmission(_)) => "Could not reach the installed Mexasafe service.",
+        Err(BrokerOpenError::BeforeSubmission(_)) => {
+            "Could not reach the installed Mexasafe service."
+        }
     };
     eprintln!("{message}");
     ExitCode::FAILURE

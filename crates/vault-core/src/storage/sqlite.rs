@@ -1215,7 +1215,11 @@ impl Store {
 
     /// Time the service prepared this exact encrypted checkpoint. An old
     /// commit has no timestamp. The wall clock is never an authority for order.
-    pub fn checkpoint_time(&self, key: &CollectionKey, head: Head) -> Result<Option<NonZeroU64>, Error> {
+    pub fn checkpoint_time(
+        &self,
+        key: &CollectionKey,
+        head: Head,
+    ) -> Result<Option<NonZeroU64>, Error> {
         if self.head_at(key, head.sequence)? != head {
             return Err(Error::Conflict);
         }
@@ -1518,7 +1522,9 @@ pub(super) fn commit_time(
         [head.sequence as i64],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let Some(sealed) = sealed else { return Ok(None) };
+    let Some(sealed) = sealed else {
+        return Ok(None);
+    };
     let record: [u8; RECORD_BYTES] = record.try_into().map_err(|_| Error::InvalidRecord)?;
     if open_record(key, head.sequence, &record)?.0 != head.root {
         return Err(Error::InvalidRecord);
@@ -1528,9 +1534,14 @@ pub(super) fn commit_time(
     let nonce: [u8; 24] = sealed[..24].try_into().unwrap();
     let mut time: [u8; 8] = sealed[24..32].try_into().unwrap();
     let tag: [u8; 16] = sealed[32..].try_into().unwrap();
-    key.cipher().decrypt_inout_detached(
-        &nonce.into(), &time_context(&record), time.as_mut_slice().into(), &tag.into(),
-    ).map_err(|_| Error::InvalidRecord)?;
+    key.cipher()
+        .decrypt_inout_detached(
+            &nonce.into(),
+            &time_context(&record),
+            time.as_mut_slice().into(),
+            &tag.into(),
+        )
+        .map_err(|_| Error::InvalidRecord)?;
     Ok(NonZeroU64::new(u64::from_le_bytes(time)))
 }
 
@@ -1543,16 +1554,27 @@ fn time_context(record: &[u8; RECORD_BYTES]) -> [u8; 8 + RECORD_BYTES] {
     aad
 }
 
-fn seal_time(key: &CollectionKey, record: &[u8; RECORD_BYTES]) -> Result<[u8; SEALED_TIME_BYTES], Error> {
+fn seal_time(
+    key: &CollectionKey,
+    record: &[u8; RECORD_BYTES],
+) -> Result<[u8; SEALED_TIME_BYTES], Error> {
     use chacha20poly1305::AeadInOut;
     use std::time::{SystemTime, UNIX_EPOCH};
     let mut nonce = [0; 24];
     getrandom::fill(&mut nonce).map_err(Error::Entropy)?;
-    let mut time = SystemTime::now().duration_since(UNIX_EPOCH)
-        .unwrap_or_default().as_secs().to_le_bytes();
-    let tag = key.cipher().encrypt_inout_detached(
-        &nonce.into(), &time_context(record), time.as_mut_slice().into(),
-    ).map_err(|_| Error::InvalidRecord)?;
+    let mut time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .to_le_bytes();
+    let tag = key
+        .cipher()
+        .encrypt_inout_detached(
+            &nonce.into(),
+            &time_context(record),
+            time.as_mut_slice().into(),
+        )
+        .map_err(|_| Error::InvalidRecord)?;
     let mut sealed = [0; SEALED_TIME_BYTES];
     sealed[..24].copy_from_slice(&nonce);
     sealed[24..32].copy_from_slice(&time);
@@ -1577,7 +1599,11 @@ fn append_commit(
     quota::add(connection, QuotaKind::Commit, ROOT_COMMIT_BYTES)?;
     connection.execute(
         "INSERT INTO commits(sequence,body,sealed_time) VALUES(?1,?2,?3)",
-        params![prepared.next.sequence as i64, &prepared.record[..], &prepared.sealed_time[..]],
+        params![
+            prepared.next.sequence as i64,
+            &prepared.record[..],
+            &prepared.sealed_time[..]
+        ],
     )?;
     Ok(())
 }
@@ -1722,7 +1748,9 @@ fn migrate(connection: &mut Connection, scope: CollectionIdentity) -> Result<(),
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version = inspect_scope(&tx, scope)?.ok_or(Error::UnsupportedDatabase)?;
     if version < COMMIT_TIME_SCHEMA_VERSION {
-        tx.execute_batch("ALTER TABLE commits ADD COLUMN sealed_time BLOB CHECK(length(sealed_time) = 48)")?;
+        tx.execute_batch(
+            "ALTER TABLE commits ADD COLUMN sealed_time BLOB CHECK(length(sealed_time) = 48)",
+        )?;
     }
     if version == LEGACY_SCHEMA_VERSION {
         quota::initialize(&tx, QuotaLimits::default(), true)?;

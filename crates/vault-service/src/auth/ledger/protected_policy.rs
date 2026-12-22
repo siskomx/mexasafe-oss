@@ -6,7 +6,10 @@ use vault_core::policy::PrincipalId;
 use vault_protocol::broker::protected_policy::{Edit, EditAction, EditRequest};
 use zeroize::Zeroizing;
 
-use super::{Error, Ledger, LedgerKey, record::{MAX_SEALED_RECORD, SEALED_RECORD_OVERHEAD, open_payload, seal_payload}};
+use super::{
+    Error, Ledger, LedgerKey,
+    record::{MAX_SEALED_RECORD, SEALED_RECORD_OVERHEAD, open_payload, seal_payload},
+};
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS protected_policy_edits (
@@ -25,7 +28,10 @@ pub(super) const RESTORED_BASELINE_SCHEMA: &str = "
 ";
 /// Folders known when a restore replaced the edit history. Created by the
 /// restore itself, so other ledgers do not have it.
-#[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "winfsp-pilot", mexasafe_native_workspace)),
+    allow(dead_code)
+)]
 const RESTORED_FOLDERS_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS restored_protected_folders (
         position INTEGER PRIMARY KEY CHECK(position>=0),
@@ -73,7 +79,9 @@ impl ProtectedPolicyEdit {
     }
 
     fn decode(bytes: &[u8], key: &LedgerKey) -> Result<Self, Error> {
-        let (baseline, rest) = bytes.split_first_chunk::<32>().ok_or(Error::InvalidRecord)?;
+        let (baseline, rest) = bytes
+            .split_first_chunk::<32>()
+            .ok_or(Error::InvalidRecord)?;
         let (previous, rest) = rest.split_first_chunk::<32>().ok_or(Error::InvalidRecord)?;
         let (actor, rest) = rest.split_first_chunk::<16>().ok_or(Error::InvalidRecord)?;
         let (collection, rest) = rest.split_first_chunk::<16>().ok_or(Error::InvalidRecord)?;
@@ -103,8 +111,10 @@ impl ProtectedPolicyEdit {
         } else {
             self.new_folder == [[0; 16]; 3]
         };
-        if request.vault != key.vault || self.baseline == [0; 32]
-            || self.actor.0 == [0; 16] || !allocation_matches
+        if request.vault != key.vault
+            || self.baseline == [0; 32]
+            || self.actor.0 == [0; 16]
+            || !allocation_matches
         {
             return Err(Error::InvalidRecord);
         }
@@ -160,20 +170,31 @@ impl Ledger {
     pub(super) fn known_folders(&self) -> Result<Vec<KnownFolder>, Error> {
         let mut folders = read_restored_folders(&self.connection, &self.key)?;
         for edit in self.protected_policy_edits()? {
-            let (_, request) = EditRequest::decode(&edit.request).map_err(|_| Error::InvalidRecord)?;
+            let (_, request) =
+                EditRequest::decode(&edit.request).map_err(|_| Error::InvalidRecord)?;
             match request.action {
                 EditAction::Start(Edit::AddFolder { path }) => {
                     let [collection, key_id, anchor] = edit.new_folder;
                     folders.push(KnownFolder {
-                        collection, key_id, anchor, mounted: true, path: path.to_owned(),
+                        collection,
+                        key_id,
+                        anchor,
+                        mounted: true,
+                        path: path.to_owned(),
                     });
                 }
                 EditAction::Start(Edit::RemoveFolder { path, collection }) => {
-                    match folders.iter_mut().find(|folder| folder.collection == collection) {
+                    match folders
+                        .iter_mut()
+                        .find(|folder| folder.collection == collection)
+                    {
                         Some(folder) => folder.mounted = false,
                         None => folders.push(KnownFolder {
-                            collection, key_id: [0; 16], anchor: [0; 16],
-                            mounted: false, path: path.to_owned(),
+                            collection,
+                            key_id: [0; 16],
+                            anchor: [0; 16],
+                            mounted: false,
+                            path: path.to_owned(),
                         }),
                     }
                 }
@@ -187,12 +208,20 @@ impl Ledger {
         read_edits(&self.connection, &self.key)
     }
 
-    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
-    pub(crate) fn append_protected_policy_edit(&self, edit: &ProtectedPolicyEdit) -> Result<(), Error> {
+    #[cfg_attr(
+        not(all(feature = "winfsp-pilot", mexasafe_native_workspace)),
+        allow(dead_code)
+    )]
+    pub(crate) fn append_protected_policy_edit(
+        &self,
+        edit: &ProtectedPolicyEdit,
+    ) -> Result<(), Error> {
         edit.validate(&self.key)?;
         let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
         let edits = read_edits(&tx, &self.key)?;
-        if edits.last().is_some_and(|last| last.baseline != edit.baseline)
+        if edits
+            .last()
+            .is_some_and(|last| last.baseline != edit.baseline)
             || edits.last().map_or([0; 32], ProtectedPolicyEdit::digest) != edit.previous
         {
             return Err(Error::ApprovalMismatch);
@@ -206,7 +235,9 @@ impl Ledger {
         }
         for (part, bytes) in chunks.enumerate() {
             let sealed = seal_payload(
-                &self.key, HEADER, &binding(&self.key, revision, part, parts),
+                &self.key,
+                HEADER,
+                &binding(&self.key, revision, part, parts),
                 Zeroizing::new(bytes.to_vec()),
             )?;
             tx.execute(
@@ -218,7 +249,10 @@ impl Ledger {
     }
 }
 
-fn read_restored_folders(connection: &Connection, key: &LedgerKey) -> Result<Vec<KnownFolder>, Error> {
+fn read_restored_folders(
+    connection: &Connection,
+    key: &LedgerKey,
+) -> Result<Vec<KnownFolder>, Error> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='restored_protected_folders')",
         [], |row| row.get(0),
@@ -264,9 +298,13 @@ fn read_edits(connection: &Connection, key: &LedgerKey) -> Result<Vec<ProtectedP
         let index = usize::from(row.get::<_, u8>(1)?);
         let count = usize::from(row.get::<_, u8>(2)?);
         let sealed: Vec<u8> = row.get(3)?;
-        if revision > MAX_REVISIONS || revision != edits.len() as i64 + 1
-            || index != part || index >= count || count > MAX_PARTS
-            || (index != 0 && count != parts) || sealed.len() > MAX_BODY_BYTES
+        if revision > MAX_REVISIONS
+            || revision != edits.len() as i64 + 1
+            || index != part
+            || index >= count
+            || count > MAX_PARTS
+            || (index != 0 && count != parts)
+            || sealed.len() > MAX_BODY_BYTES
         {
             return Err(Error::InvalidRecord);
         }
@@ -279,7 +317,9 @@ fn read_edits(connection: &Connection, key: &LedgerKey) -> Result<Vec<ProtectedP
         part += 1;
         if part == parts {
             let edit = ProtectedPolicyEdit::decode(&body, key)?;
-            if edits.last().is_some_and(|last| last.baseline != edit.baseline)
+            if edits
+                .last()
+                .is_some_and(|last| last.baseline != edit.baseline)
                 || edits.last().map_or([0; 32], ProtectedPolicyEdit::digest) != edit.previous
             {
                 return Err(Error::Authentication);

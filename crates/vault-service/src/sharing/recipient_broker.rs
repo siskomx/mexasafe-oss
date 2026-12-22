@@ -263,7 +263,9 @@ impl ReaderVerifiedDocument {
         }
         connection.0.get_mut().deadline = Some(deadline);
         let mut query = [0; lease::FRAME_BYTES];
-        connection.read_exact(&mut query).map_err(ExchangeError::Io)?;
+        connection
+            .read_exact(&mut query)
+            .map_err(ExchangeError::Io)?;
         lease::check_request(&query).map_err(|_| ExchangeError::InvalidLeaseFrame)?;
         write_frame(connection, &lease::Status::Revoked.encode())?;
         connection

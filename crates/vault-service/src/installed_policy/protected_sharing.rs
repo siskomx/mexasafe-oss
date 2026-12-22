@@ -49,7 +49,14 @@ pub(crate) fn merge(
                     return Err(Rejection::Conflict);
                 }
             }
-            ["shared-protected-resource-evidence", _, vault, resource, _, _] => {
+            [
+                "shared-protected-resource-evidence",
+                _,
+                vault,
+                resource,
+                _,
+                _,
+            ] => {
                 evidence.push(target(vault, resource)?);
             }
             ["shared-broker-pin", _, vault, _, _, profile, _]
@@ -92,7 +99,9 @@ pub(crate) fn merge(
             .get(&scope)
             .ok_or(Rejection::Scope)?;
         if local.shared_protected_sources.contains_key(&scope)
-            || !local.protected_folder_mounts.contains_key(&(vault, rule.collection))
+            || !local
+                .protected_folder_mounts
+                .contains_key(&(vault, rule.collection))
             || paths
                 .first_imports
                 .get(&rule.collection)

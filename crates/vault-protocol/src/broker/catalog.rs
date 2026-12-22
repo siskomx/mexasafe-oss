@@ -143,7 +143,11 @@ pub fn encode_reply(id: RequestId, outcome: Result<Page, Refusal>) -> [u8; REPLY
     encode_page(id, outcome, PAGE)
 }
 
-pub(super) fn encode_page(id: RequestId, outcome: Result<Page, Refusal>, page_tag: u8) -> [u8; REPLY_BYTES] {
+pub(super) fn encode_page(
+    id: RequestId,
+    outcome: Result<Page, Refusal>,
+    page_tag: u8,
+) -> [u8; REPLY_BYTES] {
     let mut frame = [0; REPLY_BYTES];
     let tag = match outcome {
         Ok(page)

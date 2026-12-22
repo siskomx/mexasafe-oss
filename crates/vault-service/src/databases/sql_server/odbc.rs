@@ -341,17 +341,20 @@ impl<'a> Statement<'a> {
     }
 
     pub(super) fn maintenance_result(&self) -> io::Result<()> {
-        seek_maintenance_scalar(|| self.column_count(), || {
-            // SAFETY: the live statement belongs to this operation.
-            let status = unsafe { SQLMoreResults(self.handle.raw()) };
-            #[cfg(test)]
-            self.trace("sql-odbc-more-results", status, 0);
-            if status == OK_WITH_INFO {
-                check_information(STMT, self.handle.raw(), MAINTENANCE_INFORMATION)
-            } else {
-                check(status)
-            }
-        })
+        seek_maintenance_scalar(
+            || self.column_count(),
+            || {
+                // SAFETY: the live statement belongs to this operation.
+                let status = unsafe { SQLMoreResults(self.handle.raw()) };
+                #[cfg(test)]
+                self.trace("sql-odbc-more-results", status, 0);
+                if status == OK_WITH_INFO {
+                    check_information(STMT, self.handle.raw(), MAINTENANCE_INFORMATION)
+                } else {
+                    check(status)
+                }
+            },
+        )
     }
 
     #[cfg(test)]

@@ -4,8 +4,8 @@ pub(crate) mod approval;
 mod endpoint;
 pub mod postgres;
 pub(crate) mod server_setup;
-pub mod sqlite;
 pub(crate) mod sql_server;
+pub mod sqlite;
 pub use endpoint::DispatchError;
 
 use std::{

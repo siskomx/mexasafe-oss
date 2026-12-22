@@ -193,8 +193,7 @@ impl Ledger {
             return Err(Error::ApprovalMismatch);
         }
         let tx = self.connection.unchecked_transaction()?;
-        let (last, revoked) =
-            walk_replacements(&tx, &self.key, lost, affected, recipient, |_| ())?;
+        let (last, revoked) = walk_replacements(&tx, &self.key, lost, affected, recipient, |_| ())?;
         let status = match (revoked, last == lost) {
             (true, _) => RecoveryStatus::Locked,
             (false, true) => RecoveryStatus::Unrevoked,
@@ -249,7 +248,8 @@ impl Ledger {
             Ok(())
         })?;
         // An empty protected folder has a published root but no document routes.
-        for (scope, _) in recovery_folders(&tx, &self.key, enrollment.record.recipient, recipient)? {
+        for (scope, _) in recovery_folders(&tx, &self.key, enrollment.record.recipient, recipient)?
+        {
             let target = RecoveryTarget::Local(scope);
             if let Some(previous) = collections.insert(scope.collection, target)
                 && previous != target
@@ -507,21 +507,30 @@ impl Ledger {
             recovery_folders(&tx, &self.key, lost.record.recipient, recovery.identity())?
         {
             let key = folder_key(&collections, scope)?;
-            let envelope = recipient_key.wrap_collection(key).map_err(|_| Error::Authentication)?;
+            let envelope = recipient_key
+                .wrap_collection(key)
+                .map_err(|_| Error::Authentication)?;
             checkpoint.setup.credential = replacement;
             checkpoint.setup.credential_envelope = envelope;
             super::folder_migration::write_root(
-                &tx, &self.key, scope, &checkpoint.setup,
-                checkpoint.root.ok_or(Error::InvalidRecord)?, true,
+                &tx,
+                &self.key,
+                scope,
+                &checkpoint.setup,
+                checkpoint.root.ok_or(Error::InvalidRecord)?,
+                true,
             )?;
             folders.insert((scope.collection, scope.key_id), envelope);
         }
         walk_resources(&tx, &self.key, request.lost, |resource, mut entry, mode| {
             let key = key_for_route(&collections, resource, entry.collection, mode)?;
-            entry.envelope = match folders.get(&(entry.collection.collection, entry.collection.key_id)) {
-                Some(envelope) => *envelope,
-                None => recipient_key.wrap_collection(key).map_err(|_| Error::Authentication)?,
-            };
+            entry.envelope =
+                match folders.get(&(entry.collection.collection, entry.collection.key_id)) {
+                    Some(envelope) => *envelope,
+                    None => recipient_key
+                        .wrap_collection(key)
+                        .map_err(|_| Error::Authentication)?,
+                };
             catalog::insert_initial(&tx, &self.key, resource, replacement.record_id, entry, mode)
         })?;
         let record = ReplacementRecord {
@@ -576,7 +585,10 @@ impl Ledger {
 
     /// True when `live` is the current credential for a policy row that names
     /// `configured`, directly or through its replacement chain.
-    #[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+    #[cfg(any(
+        test,
+        all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)
+    ))]
     pub(crate) fn resolves_to(
         &self,
         principal: PrincipalId,
@@ -589,7 +601,10 @@ impl Ledger {
 
     /// The collection key sealed to `recipient`. A dedicated-root folder keeps
     /// it in its published checkpoint and has no collection setup row.
-    #[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+    #[cfg(any(
+        test,
+        all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)
+    ))]
     pub(crate) fn collection_envelope(
         &self,
         scope: CollectionIdentity,
@@ -736,8 +751,12 @@ fn load_collection_keys<'a>(
             }
             RecoverySource::Postgres(binding) | RecoverySource::SqlServer(binding) => {
                 let expected_route = match target {
-                    RecoveryTarget::Postgres(_) => catalog::RouteAuthority::Postgres(binding.destination),
-                    RecoveryTarget::SqlServer(_) => catalog::RouteAuthority::SqlServer(binding.destination),
+                    RecoveryTarget::Postgres(_) => {
+                        catalog::RouteAuthority::Postgres(binding.destination)
+                    }
+                    RecoveryTarget::SqlServer(_) => {
+                        catalog::RouteAuthority::SqlServer(binding.destination)
+                    }
                     RecoveryTarget::Local(_) => return Err(Error::InvalidRecord),
                 };
                 let setup = super::collection_setup::load(connection, ledger, collection)?

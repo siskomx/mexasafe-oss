@@ -937,7 +937,10 @@ pub fn receive_prompt<T>(
         }
         prompt::InitialOffer::SqlServerSetup(offer) if offer.binding.session == session => {
             PromptExchange::SqlServerSetup(
-                PromptClient { client, binding: offer.binding },
+                PromptClient {
+                    client,
+                    binding: offer.binding,
+                },
                 offer,
             )
         }
@@ -1651,7 +1654,8 @@ pub fn request_machine_protected_policy_edit(
     request: broker::protected_policy::EditRequest<'_>,
     deadline: Instant,
 ) -> Result<Result<broker::restore::State, broker::Refusal>, BrokerOpenError> {
-    let frame = request.encode(id)
+    let frame = request
+        .encode(id)
         .map_err(|error| BrokerOpenError::BeforeSubmission(Error::Frame(error)))?;
     let (service, owner) = pin_machine_broker(deadline)?;
     let reply = exchange_broker(&frame, service, Some(&owner), deadline)?;
@@ -2049,7 +2053,9 @@ pub fn request_machine_protected_backup(
     deadline: Instant,
 ) -> Result<Result<broker::restore::State, broker::Refusal>, BrokerOpenError> {
     use BrokerOpenError::{BeforeSubmission, Unconfirmed};
-    let frame = request.encode(id).map_err(|error| BeforeSubmission(Error::Frame(error)))?;
+    let frame = request
+        .encode(id)
+        .map_err(|error| BeforeSubmission(Error::Frame(error)))?;
     let (service, owner) = pin_machine_broker(deadline)?;
     let reply = exchange_broker(&frame, service, Some(&owner), deadline)?;
     broker::protected_backup::decode_reply(id, request, &reply)
@@ -2062,7 +2068,9 @@ pub fn request_machine_protected_release(
     deadline: Instant,
 ) -> Result<Result<broker::protected_release::State, broker::Refusal>, BrokerOpenError> {
     use BrokerOpenError::{BeforeSubmission, Unconfirmed};
-    let frame = request.encode(id).map_err(|error| BeforeSubmission(Error::Frame(error)))?;
+    let frame = request
+        .encode(id)
+        .map_err(|error| BeforeSubmission(Error::Frame(error)))?;
     let (service, owner) = pin_machine_broker(deadline)?;
     let reply = exchange_broker(&frame, service, Some(&owner), deadline)?;
     broker::protected_release::decode_reply(id, request, &reply)
@@ -2082,7 +2090,10 @@ pub fn request_machine_protected_history(
     match request.action {
         Action::Browse { .. } => {
             let reply = exchange_broker_fixed::<{ protected_history::CONTENT_BYTES }>(
-                &frame, service, Some(&owner), deadline,
+                &frame,
+                service,
+                Some(&owner),
+                deadline,
             )?;
             protected_history::decode_contents(id, &reply).map(|result| result.map(Reply::Contents))
         }

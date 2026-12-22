@@ -100,7 +100,10 @@ pub(super) fn confirm_delete(window: HWND, scope: delete::Start) -> Result<bool,
         &content,
         &[dialogs::task_button(
             CONFIRM_DELETE,
-            localized_wide!("Request hardware approval", "Solicitar autorización con la llave"),
+            localized_wide!(
+                "Request hardware approval",
+                "Solicitar autorización con la llave"
+            ),
         )],
         false,
     )
@@ -125,12 +128,24 @@ pub(super) fn prepare_deleted_restore(
     );
     let choice = dialogs::task_dialog(
         window,
-        localized_wide!("Mexasafe · Restore deleted file", "Mexasafe · Recuperar archivo eliminado"),
+        localized_wide!(
+            "Mexasafe · Restore deleted file",
+            "Mexasafe · Recuperar archivo eliminado"
+        ),
         localized_wide!("Restore deleted file?", "¿Recuperar el archivo eliminado?"),
         &content,
         &[
-            dialogs::task_button(RESTORE_REMOVED, localized_wide!("Restore last removed version", "Recuperar la última versión eliminada")),
-            dialogs::task_button(CHOOSE_EARLIER, localized_wide!("Choose an earlier version…", "Elegir una versión anterior…")),
+            dialogs::task_button(
+                RESTORE_REMOVED,
+                localized_wide!(
+                    "Restore last removed version",
+                    "Recuperar la última versión eliminada"
+                ),
+            ),
+            dialogs::task_button(
+                CHOOSE_EARLIER,
+                localized_wide!("Choose an earlier version…", "Elegir una versión anterior…"),
+            ),
         ],
         false,
     )?;
@@ -157,22 +172,38 @@ pub(super) fn show_receipt(
 ) -> Result<Option<Request>, &'static str> {
     use restore::State;
     let title = match kind {
-        Kind::Restore => localized_wide!("Mexasafe · Restore status", "Mexasafe · Estado de restauración"),
-        Kind::Delete => localized_wide!("Mexasafe · Deletion status", "Mexasafe · Estado de eliminación"),
+        Kind::Restore => localized_wide!(
+            "Mexasafe · Restore status",
+            "Mexasafe · Estado de restauración"
+        ),
+        Kind::Delete => localized_wide!(
+            "Mexasafe · Deletion status",
+            "Mexasafe · Estado de eliminación"
+        ),
     };
     let ticket = u128::from_be_bytes(receipt.ticket.0);
     let (heading, content) = match (kind, receipt.state) {
         (Kind::Restore, State::Pending(_)) => (
             localized_wide!("Restore pending", "Restauración pendiente"),
-            localized_format!("Review the hardware approval prompt.\n\nRestore receipt {ticket:032x}", "Revisa la solicitud de autorización con la llave.\n\nComprobante de restauración {ticket:032x}"),
+            localized_format!(
+                "Review the hardware approval prompt.\n\nRestore receipt {ticket:032x}",
+                "Revisa la solicitud de autorización con la llave.\n\nComprobante de restauración {ticket:032x}"
+            ),
         ),
         (Kind::Delete, State::Pending(_)) => (
             localized_wide!("Deletion pending", "Eliminación pendiente"),
-            localized_format!("Review the hardware approval prompt.\n\nDeletion receipt {ticket:032x}", "Revisa la solicitud de autorización con la llave.\n\nComprobante de eliminación {ticket:032x}"),
+            localized_format!(
+                "Review the hardware approval prompt.\n\nDeletion receipt {ticket:032x}",
+                "Revisa la solicitud de autorización con la llave.\n\nComprobante de eliminación {ticket:032x}"
+            ),
         ),
         (Kind::Restore, State::Committed(version)) => (
             localized_wide!("Restore committed", "Restauración confirmada"),
-            localized_format!("New version {:032x}", "Nueva versión {:032x}", u128::from_be_bytes(version.0)),
+            localized_format!(
+                "New version {:032x}",
+                "Nueva versión {:032x}",
+                u128::from_be_bytes(version.0)
+            ),
         ),
         (Kind::Delete, State::Committed(version)) => (
             localized_wide!("File deleted", "Archivo eliminado"),
@@ -182,15 +213,29 @@ pub(super) fn show_receipt(
                 u128::from_be_bytes(version.0)
             ),
         ),
-        (Kind::Restore, State::Declined) => (localized_wide!("Restore declined", "Restauración rechazada"), String::new()),
-        (Kind::Delete, State::Declined) => (localized_wide!("Deletion declined", "Eliminación rechazada"), String::new()),
+        (Kind::Restore, State::Declined) => (
+            localized_wide!("Restore declined", "Restauración rechazada"),
+            String::new(),
+        ),
+        (Kind::Delete, State::Declined) => (
+            localized_wide!("Deletion declined", "Eliminación rechazada"),
+            String::new(),
+        ),
         (Kind::Restore, State::Failed) => (
             localized_wide!("Restore unsuccessful", "No se pudo restaurar"),
-            tr("The service could not restore this version.", "El servicio no pudo restaurar esta versión.").into(),
+            tr(
+                "The service could not restore this version.",
+                "El servicio no pudo restaurar esta versión.",
+            )
+            .into(),
         ),
         (Kind::Delete, State::Failed) => (
             localized_wide!("Deletion unsuccessful", "No se pudo eliminar"),
-            tr("The service could not delete this version.", "El servicio no pudo eliminar esta versión.").into(),
+            tr(
+                "The service could not delete this version.",
+                "El servicio no pudo eliminar esta versión.",
+            )
+            .into(),
         ),
         (Kind::Restore, State::Unconfirmed) => (
             localized_wide!("Restore result unconfirmed", "Restauración sin confirmar"),
@@ -208,7 +253,10 @@ pub(super) fn show_receipt(
         ),
     };
     let can_check = matches!(receipt.state, State::Pending(_) | State::Unconfirmed);
-    let check = [dialogs::task_button(CHECK_STATUS, localized_wide!("Check again", "Volver a consultar"))];
+    let check = [dialogs::task_button(
+        CHECK_STATUS,
+        localized_wide!("Check again", "Volver a consultar"),
+    )];
     let shown = dialogs::task_dialog(
         window,
         title,

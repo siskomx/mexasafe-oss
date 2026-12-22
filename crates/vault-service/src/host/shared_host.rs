@@ -122,7 +122,9 @@ impl Configuration {
                 authority,
                 &ledger,
                 &self.managed_grants,
-                |deadline| sources.protected_discovery_grants(authority, &ledger, identity, deadline),
+                |deadline| {
+                    sources.protected_discovery_grants(authority, &ledger, identity, deadline)
+                },
                 (
                     |resource| {
                         sources
@@ -218,7 +220,8 @@ impl Configuration {
                 |deadline, limit, still_receiving| {
                     #[cfg(test)]
                     if owner_source.mount.is_some()
-                        && let Some(marker) = super::installed::milestone_3_capture_hold(scope.resource)
+                        && let Some(marker) =
+                            super::installed::milestone_3_capture_hold(scope.resource)
                     {
                         super::audit_events::record_office_fixture_stage(
                             scope.resource.0,

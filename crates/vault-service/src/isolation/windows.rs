@@ -2396,13 +2396,12 @@ pub(crate) fn create_signed_in_workspace(
     .map_err(Error::Peer)??;
     // Signed-in launches mount a folder: keep app temp in its unlisted, never-committed
     // temp folder instead of the visible folder root.
-    let protected_temp = installed
-        .workspace_temp
-        .then(|| {
-            environment.with_temp(
-                &crate::documents::endpoint::workspace::app_temp_directory(&installed.root, true),
-            )
-        });
+    let protected_temp = installed.workspace_temp.then(|| {
+        environment.with_temp(&crate::documents::endpoint::workspace::app_temp_directory(
+            &installed.root,
+            true,
+        ))
+    });
     let environment = protected_temp
         .as_ref()
         .map_or(environment.as_ptr(), |temp| temp.as_ptr().cast());

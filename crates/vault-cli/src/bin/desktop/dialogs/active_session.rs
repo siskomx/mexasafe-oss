@@ -58,9 +58,10 @@ pub(crate) fn show_active_session(
     }
     let file = file.map(|name| Zeroizing::new(name.iter().copied().chain([0]).collect::<Vec<_>>()));
     let overview = Overview {
-        file: file
-            .as_ref()
-            .map_or(localized_wide!("Protected file", "Archivo protegido"), |name| name.as_ptr()),
+        file: file.as_ref().map_or(
+            localized_wide!("Protected file", "Archivo protegido"),
+            |name| name.as_ptr(),
+        ),
         active: &active,
     };
     let template = EntryDialogTemplate::new(382, 152);
@@ -180,7 +181,10 @@ fn build(window: HWND, file: *const u16) -> bool {
         ),
         (
             w!("STATIC"),
-            localized_wide!("✓ Security key verified for this session", "✓ Llave verificada para esta sesión"),
+            localized_wide!(
+                "✓ Security key verified for this session",
+                "✓ Llave verificada para esta sesión"
+            ),
             0,
             KEY_STATUS,
             [20, 55, 330, 18],
@@ -234,7 +238,13 @@ fn build(window: HWND, file: *const u16) -> bool {
     }
     // SAFETY: The fonts and child controls belong to the dialog's live UI thread.
     unsafe {
-        SetWindowTextW(window, localized_wide!("Mexasafe · Protected session", "Mexasafe · Sesión protegida"));
+        SetWindowTextW(
+            window,
+            localized_wide!(
+                "Mexasafe · Protected session",
+                "Mexasafe · Sesión protegida"
+            ),
+        );
         SendMessageW(
             GetDlgItem(window, HEADING),
             WM_SETFONT,

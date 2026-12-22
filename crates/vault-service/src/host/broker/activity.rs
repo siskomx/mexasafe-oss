@@ -15,7 +15,9 @@ use vault_protocol::{
     },
 };
 
-use super::{Configuration, ExecutionIdentity, InteractiveSession, LaunchIdentity, catalog::Catalog};
+use super::{
+    Configuration, ExecutionIdentity, InteractiveSession, LaunchIdentity, catalog::Catalog,
+};
 use crate::{
     auth::ledger::windows_key, coordinator::Coordinator, ipc::windows::service_user_sid,
     windows_security::pin_service_directory,

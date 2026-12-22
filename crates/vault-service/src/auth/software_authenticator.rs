@@ -23,7 +23,9 @@ use super::{
 };
 
 impl UnverifiedAssertion {
-    pub(crate) fn fixture_host_signature(&self) -> vault_protocol::sharing::recipient::Assertion<'_> {
+    pub(crate) fn fixture_host_signature(
+        &self,
+    ) -> vault_protocol::sharing::recipient::Assertion<'_> {
         vault_protocol::sharing::recipient::Assertion {
             credential: &self.credential_id,
             authenticator_data: &self.authenticator_data,
@@ -101,25 +103,46 @@ impl SoftwareAuthenticator {
         offer: &vault_protocol::prompt::enrollment::Creation<'_>,
     ) -> Option<(Self, super::registration::ConfirmedEnrollment)> {
         use super::registration::{PendingEnrollment, Request};
-        if !matches!(offer.purpose, vault_protocol::prompt::enrollment::Purpose::Replacement)
-            || self.removed || self.rp_id != offer.rp_id
-            || self.recipient.vault != offer.vault || self.recipient.principal.0 != offer.principal {
+        if !matches!(
+            offer.purpose,
+            vault_protocol::prompt::enrollment::Purpose::Replacement
+        ) || self.removed
+            || self.rp_id != offer.rp_id
+            || self.recipient.vault != offer.vault
+            || self.recipient.principal.0 != offer.principal
+        {
             return None;
         }
         let mut identity = self.recipient;
         getrandom::fill(&mut identity.record_id).ok()?;
         getrandom::fill(&mut identity.key_id).ok()?;
         let mut replacement = Self::replacement_key(identity, self.rp_id, seed);
-        let registration = Request::new(self.rp_id, identity.principal, offer.user_label, offer.binding.challenge).ok()?;
+        let registration = Request::new(
+            self.rp_id,
+            identity.principal,
+            offer.user_label,
+            offer.binding.challenge,
+        )
+        .ok()?;
         let mut challenge = [0; 32];
         let mut salt = [0; 32];
         getrandom::fill(&mut challenge).ok()?;
         getrandom::fill(&mut salt).ok()?;
         let pending = PendingEnrollment::for_attested_identity(
-            identity, &registration, &replacement.credential_id,
-            replacement.signing.verifying_key().to_sec1_point(false).as_bytes().try_into().ok()?,
-            0, (challenge, salt),
-        ).ok()?;
+            identity,
+            &registration,
+            &replacement.credential_id,
+            replacement
+                .signing
+                .verifying_key()
+                .to_sec1_point(false)
+                .as_bytes()
+                .try_into()
+                .ok()?,
+            0,
+            (challenge, salt),
+        )
+        .ok()?;
         let assertion = replacement.sign_request(pending.request())?;
         Some((replacement, pending.confirm(assertion).ok()?))
     }
@@ -339,36 +362,59 @@ mod tests {
 
     #[test]
     fn replacement_fixture_requires_new_proof_and_survives_restart() {
-        use vault_protocol::{RequestId, prompt::{Binding, enrollment::{Creation, Purpose}}};
+        use vault_protocol::{
+            RequestId,
+            prompt::{
+                Binding,
+                enrollment::{Creation, Purpose},
+            },
+        };
         let owner = RecipientIdentity {
-            vault: VaultId([1; 16]), principal: PrincipalId([2; 16]),
-            record_id: [3; 16], key_id: [4; 16], kind: RecipientKind::Credential,
+            vault: VaultId([1; 16]),
+            principal: PrincipalId([2; 16]),
+            record_id: [3; 16],
+            key_id: [4; 16],
+            kind: RecipientKind::Credential,
         };
         let seed = [5; 32];
-        let mut old = SoftwareAuthenticator::from_folder_first_seed(owner, "fixture-key.test", &seed);
+        let mut old =
+            SoftwareAuthenticator::from_folder_first_seed(owner, "fixture-key.test", &seed);
         let offer = Creation {
             binding: Binding {
-                id: RequestId([6; 16]), session: SessionId([7; 16]), challenge: [8; 32],
+                id: RequestId([6; 16]),
+                session: SessionId([7; 16]),
+                challenge: [8; 32],
             },
-            vault: owner.vault, principal: owner.principal.0, purpose: Purpose::Replacement,
-            verify_for_ms: 1000, user_label: "Owner", vault_label: "Test", rp_id: old.rp_id,
+            vault: owner.vault,
+            principal: owner.principal.0,
+            purpose: Purpose::Replacement,
+            verify_for_ms: 1000,
+            user_label: "Owner",
+            vault_label: "Test",
+            rp_id: old.rp_id,
         };
         let (new, confirmed) = old.prepare_replacement(&seed, &offer).unwrap();
         assert_ne!(new.credential_id, old.credential_id);
         assert_eq!(confirmed.creation_challenge(), offer.binding.challenge);
         let (record, proof) = confirmed.into_parts();
         let current = CurrentEnrollment {
-            credential: record.enrolled().unwrap(), counter: proof.observed_counter(),
+            credential: record.enrolled().unwrap(),
+            counter: proof.observed_counter(),
         };
         let challenge = [9; 32];
         let request = current.request(challenge).unwrap();
         assert!(old.sign_request(&request).is_none());
         let mut restarted = SoftwareAuthenticator::replacement_key(
-            current.credential.recipient(), old.rp_id, &seed);
+            current.credential.recipient(),
+            old.rp_id,
+            &seed,
+        );
         assert!(restarted.restore_fixture_counter(&current, request.prf_input()));
         assert!(restarted.assertion(&request).is_none());
         let authority = Coordinator::new([10; 8], 1, Vec::new());
-        let fresh = restarted.verify_fixture_approval(&authority, &current, challenge, &request).unwrap();
+        let fresh = restarted
+            .verify_fixture_approval(&authority, &current, challenge, &request)
+            .unwrap();
         assert!(fresh.observed_counter() > current.counter);
     }
 

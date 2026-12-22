@@ -163,15 +163,15 @@ mod export;
 mod file_copy;
 mod managed_review;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+mod protected_backup;
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 mod protected_folder;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-mod protected_restore;
+mod protected_policy;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 mod protected_release;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-mod protected_backup;
-#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-mod protected_policy;
+mod protected_restore;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 mod protected_shared;
 pub mod provider;
@@ -984,14 +984,16 @@ impl Broker {
         {
             let settings = &mut self.configuration;
             let enrollment = &mut self.enrollment;
-            let mut reload = |authority: &Coordinator, vault, step: &std::cell::Cell<&'static str>| {
-                reload_protected_policy(authority, settings, enrollment.as_mut(), vault, step)?;
-                self.managed_review.observe(authority, settings, vault);
-                Ok(())
-            };
-            self.protected_release.collect(runtime, |runtime, vault, step| {
-                reload(runtime.authority(), vault, step)
-            });
+            let mut reload =
+                |authority: &Coordinator, vault, step: &std::cell::Cell<&'static str>| {
+                    reload_protected_policy(authority, settings, enrollment.as_mut(), vault, step)?;
+                    self.managed_review.observe(authority, settings, vault);
+                    Ok(())
+                };
+            self.protected_release
+                .collect(runtime, |runtime, vault, step| {
+                    reload(runtime.authority(), vault, step)
+                });
             self.protected_policy.collect(|vault| {
                 let step = std::cell::Cell::new("");
                 reload(runtime.authority(), vault, &step)
@@ -1078,9 +1080,19 @@ impl Broker {
                                 },
                             ));
                         }
-                        Command::BackUpProtectedVault { id, request: _request } => {
+                        Command::BackUpProtectedVault {
+                            id,
+                            request: _request,
+                        } => {
                             #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-                            let result = protected_backup.handle(runtime, settings, approval_idle && queue.is_empty(), id, _request, launch);
+                            let result = protected_backup.handle(
+                                runtime,
+                                settings,
+                                approval_idle && queue.is_empty(),
+                                id,
+                                _request,
+                                launch,
+                            );
                             #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
                             let result = Err(Refusal::Unavailable);
                             broker::restore::encode_reply(id, result)
@@ -1130,13 +1142,23 @@ impl Broker {
                                 broker::protected_session::encode_reply(id, outcome),
                             );
                         }
-                        Command::StopProtectingFolder { id, request: _request } => {
+                        Command::StopProtectingFolder {
+                            id,
+                            request: _request,
+                        } => {
                             #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
                             let outcome = {
                                 let admitted_mount = matches!(_request.target,
                                     broker::protected_release::Target::Mounted(mount)
                                     if protected_opens.owns(mount, launch.execution()));
-                                protected_release.handle(runtime, settings, id, _request, launch, admitted_mount)
+                                protected_release.handle(
+                                    runtime,
+                                    settings,
+                                    id,
+                                    _request,
+                                    launch,
+                                    admitted_mount,
+                                )
                             };
                             #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
                             let outcome = Err(Refusal::Unavailable);
@@ -1144,20 +1166,33 @@ impl Broker {
                         }
                         Command::ProtectedHistory { id, request } => {
                             use broker::protected_history::Action;
-                            if let Action::Browse { directory: _directory, retained: _retained, offset: _offset } = request.action {
+                            if let Action::Browse {
+                                directory: _directory,
+                                retained: _retained,
+                                offset: _offset,
+                            } = request.action
+                            {
                                 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
                                 let result = (|| {
                                     let owner = launch.execution();
                                     if !protected_opens.owns(request.mount, owner) {
                                         return Err(Refusal::Denied);
                                     }
-                                    let (mount, _) = runtime.live_protected_mount(request.mount.session).ok_or(Refusal::Denied)?;
-                                    mount.history_contents(owner, _directory, _retained, _offset)
+                                    let (mount, _) = runtime
+                                        .live_protected_mount(request.mount.session)
+                                        .ok_or(Refusal::Denied)?;
+                                    mount
+                                        .history_contents(owner, _directory, _retained, _offset)
                                         .map_err(protected_restore::review_refusal)
                                 })();
-                                #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
+                                #[cfg(not(all(
+                                    feature = "winfsp-pilot",
+                                    mexasafe_native_workspace
+                                )))]
                                 let result = Err(Refusal::Unavailable);
-                                return ReplyFrame::HistoryContents(broker::protected_history::encode_contents(id, result));
+                                return ReplyFrame::HistoryContents(
+                                    broker::protected_history::encode_contents(id, result),
+                                );
                             }
                             if let Action::List {
                                 path: _path,
@@ -1642,14 +1677,15 @@ impl Broker {
                             return ReplyFrame::ManagedReview(request.encode_reply(id, result));
                         }
                         Command::PolicyRevision { id, vault } => {
-                            let result = domain_review::require_review(
-                                runtime.authority(),
-                                &launch,
-                                vault,
-                            )
-                            .and_then(|_| {
-                                domain_review::revision(runtime.authority(), settings, vault)
-                            });
+                            let result =
+                                domain_review::require_review(runtime.authority(), &launch, vault)
+                                    .and_then(|_| {
+                                        domain_review::revision(
+                                            runtime.authority(),
+                                            settings,
+                                            vault,
+                                        )
+                                    });
                             return ReplyFrame::PolicyRevision(
                                 broker::domain_review::encode_revision_reply(id, vault, result),
                             );
@@ -1866,10 +1902,16 @@ impl Broker {
                                 request.kind.encode_reply(id, outcome),
                             ));
                         }
-                        Command::ProtectedPolicy { id, request: _request } => {
+                        Command::ProtectedPolicy {
+                            id,
+                            request: _request,
+                        } => {
                             #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
                             let outcome = discover_protected_policy(
-                                runtime.authority(), settings, launch.execution().principal, _request,
+                                runtime.authority(),
+                                settings,
+                                launch.execution().principal,
+                                _request,
                             );
                             #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
                             let outcome = Err(Refusal::Unavailable);
@@ -1877,9 +1919,13 @@ impl Broker {
                                 broker::protected_policy::encode_reply(id, outcome),
                             ));
                         }
-                        Command::ProtectedPolicyEdit { id, request: _request } => {
+                        Command::ProtectedPolicyEdit {
+                            id,
+                            request: _request,
+                        } => {
                             #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-                            let outcome = protected_policy.handle(runtime, settings, id, _request, launch);
+                            let outcome =
+                                protected_policy.handle(runtime, settings, id, _request, launch);
                             #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
                             let outcome = Err(Refusal::Unavailable);
                             broker::restore::encode_reply(id, outcome)
@@ -2069,7 +2115,10 @@ impl Broker {
                             id,
                             command: request,
                         }
-                        | Command::SqlServerSetup { id, command: request }
+                        | Command::SqlServerSetup {
+                            id,
+                            command: request,
+                        }
                         | Command::DedicatedRootSetup {
                             id,
                             command: request,
@@ -4279,11 +4328,14 @@ fn discover_protected_policy(
 ) -> Result<Option<broker::protected_policy::Row>, Refusal> {
     use broker::protected_policy::Row;
     let vault = request.vault;
-    let scopes = settings.folder.as_ref()
+    let scopes = settings
+        .folder
+        .as_ref()
         .and_then(|provider| provider.catalog.vaults.get(&vault))
         .ok_or(Refusal::Denied)?;
     if !settings.enrollments.contains_key(&(principal, vault))
-        || !authority.local_vault_assigned(principal, vault, true)
+        || !authority
+            .local_vault_assigned(principal, vault, true)
             .map_err(|_| Refusal::Unavailable)?
     {
         return Err(Refusal::Denied);
@@ -4291,17 +4343,29 @@ fn discover_protected_policy(
     if request.index == broker::protected_policy::FEATURES_INDEX {
         // This is a display hint after the same caller/vault checks as the
         // policy rows. Each operation independently checks its own grants.
-        let catalog = &settings.folder.as_ref().ok_or(Refusal::Unavailable)?.catalog;
+        let catalog = &settings
+            .folder
+            .as_ref()
+            .ok_or(Refusal::Unavailable)?
+            .catalog;
         return Ok(Some(Row::Features(broker::protected_policy::Features {
             sharing: settings.shared_hosts.contains_key(&vault)
                 || catalog.shared_enrollments.contains_key(&(principal, vault))
-                || catalog.hosted_share_recipients.contains_key(&(principal, vault))
-                || catalog.hosted_share_owners.iter().any(|((id, _), (owner, _))|
-                    *id == vault && *owner == principal)
-                || scopes.local_shares.keys().any(|(owner, recipient, _)|
-                    *owner == principal || *recipient == principal),
-            database: !scopes.databases.is_empty() || !scopes.postgres.is_empty()
-                || !scopes.database_setups.is_empty() || !scopes.postgres_setups.is_empty(),
+                || catalog
+                    .hosted_share_recipients
+                    .contains_key(&(principal, vault))
+                || catalog
+                    .hosted_share_owners
+                    .iter()
+                    .any(|((id, _), (owner, _))| *id == vault && *owner == principal)
+                || scopes
+                    .local_shares
+                    .keys()
+                    .any(|(owner, recipient, _)| *owner == principal || *recipient == principal),
+            database: !scopes.databases.is_empty()
+                || !scopes.postgres.is_empty()
+                || !scopes.database_setups.is_empty()
+                || !scopes.postgres_setups.is_empty(),
             sql_server: !scopes.sql_server.is_empty() || !scopes.sql_server_setups.is_empty(),
             directory: settings.managed_directory_reviews.contains_key(&vault),
             audit: settings.managed_audit_bindings.contains_key(&vault),
@@ -4309,9 +4373,13 @@ fn discover_protected_policy(
     }
     let mut index = request.index as usize;
     for (&(id, collection), path) in &settings.protected_mount_paths {
-        if id != vault || scopes.first_imports.get(&collection)
-            .is_none_or(|scope| scope.operator != principal)
-            || !authority.document_setup_assigned(principal, vault, collection)
+        if id != vault
+            || scopes
+                .first_imports
+                .get(&collection)
+                .is_none_or(|scope| scope.operator != principal)
+            || !authority
+                .document_setup_assigned(principal, vault, collection)
                 .map_err(|_| Refusal::Unavailable)?
         {
             continue;
@@ -4324,12 +4392,21 @@ fn discover_protected_policy(
         }
         index -= 1;
     }
-    settings.protected_programs.values().nth(index).map(|program| {
-        Ok(Row::Program {
-            path: program.path.to_str().ok_or(Refusal::Unavailable)?.to_owned(),
-            signer: program.signer_sha256,
+    settings
+        .protected_programs
+        .values()
+        .nth(index)
+        .map(|program| {
+            Ok(Row::Program {
+                path: program
+                    .path
+                    .to_str()
+                    .ok_or(Refusal::Unavailable)?
+                    .to_owned(),
+                signer: program.signer_sha256,
+            })
         })
-    }).transpose()
+        .transpose()
 }
 
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
@@ -4362,7 +4439,8 @@ fn reload_protected_policy(
     settings.protected_programs = new.protected_programs;
     settings.grants = new.grants;
     step.set("finish");
-    authority.finish_protected_policy_reload(vault, settings.grants.clone(), loaded.setup_grants)
+    authority
+        .finish_protected_policy_reload(vault, settings.grants.clone(), loaded.setup_grants)
         .map_err(|_| fault())
 }
 
@@ -4642,7 +4720,9 @@ fn discover_shared_profiles(
     let after = request.after.unwrap_or(ProfileId([0; 16]));
     #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
     if let Some(path) = settings.shared_views.as_ref().and_then(|configuration| {
-        configuration.mount_paths.get(&(request.vault, request.resource))
+        configuration
+            .mount_paths
+            .get(&(request.vault, request.resource))
     }) {
         let profile = crate::installed_policy::PROTECTED_SHARE_PROFILE;
         let entries = (profile > after

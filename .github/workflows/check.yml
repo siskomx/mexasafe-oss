@@ -8,24 +8,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Only the storage core and wire protocol are portable.
           - os: ubuntu-latest
             rust_host: x86_64-unknown-linux-gnu
+            packages: -p vault-core -p vault-protocol
           - os: windows-latest
             rust_host: x86_64-pc-windows-msvc
             architecture: x64
+            packages: --workspace
           - os: windows-11-arm
             rust_host: aarch64-pc-windows-msvc
             architecture: ARM64
+            packages: --workspace
     runs-on: ${{ matrix.os }}
     env:
       RUSTUP_TOOLCHAIN: 1.89.0-${{ matrix.rust_host }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component rustfmt --component clippy
-      - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build ${{ matrix.packages }} --locked
+      - if: runner.os == 'Linux'
+        run: cargo test ${{ matrix.packages }} --locked
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: .\.github\scripts\Test-AsStandardUser.ps1 -CargoArguments '--workspace'
+      - run: cargo clippy ${{ matrix.packages }} --all-targets --locked -- -D warnings
       - name: Check editor-free Windows release manifest and unsigned rejection
         if: runner.os == 'Windows'
         shell: powershell
@@ -117,7 +125,8 @@ jobs:
           }
           $install = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADDLOCAL=ALL' -Wait -PassThru
           if ($install.ExitCode -notin 0, 3010) { throw "The WinFsp installer exited $($install.ExitCode)." }
-      - run: cargo test --locked -p vault-service -p vault-cli --features vault-service/winfsp-pilot
+      - shell: powershell
+        run: .\.github\scripts\Test-AsStandardUser.ps1 -CargoArguments '-p', 'vault-service', '-p', 'vault-cli', '--features', 'vault-service/winfsp-pilot'
       - run: cargo clippy --locked -p vault-service -p vault-cli --all-targets --features vault-service/winfsp-pilot -- -D warnings
   parser-fuzz:
     runs-on: ubuntu-latest

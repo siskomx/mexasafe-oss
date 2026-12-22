@@ -16,10 +16,10 @@ mod hosted_shares;
 mod managed_review;
 #[cfg(any(windows, test))]
 mod protected_shares;
-#[cfg(any(windows, test))]
-pub(crate) use protected_shares::ProtectedShareDecision;
 #[cfg(windows)]
 pub(crate) use protected_shares::ProtectedShareAcceptance;
+#[cfg(any(windows, test))]
+pub(crate) use protected_shares::ProtectedShareDecision;
 mod record;
 pub mod recovery;
 mod remote_enrollment;
@@ -423,7 +423,10 @@ impl Ledger {
 
     /// Whether a security key was ever enrolled in this vault. Rows are never
     /// deleted, so revoked keys count too.
-    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
+    #[cfg_attr(
+        not(all(feature = "winfsp-pilot", mexasafe_native_workspace)),
+        allow(dead_code)
+    )]
     pub(crate) fn ever_enrolled_credential(&self) -> Result<bool, Error> {
         Ok(self
             .connection
@@ -2282,15 +2285,21 @@ mod tests {
 
     #[test]
     fn postgres_setup_atomically_publishes_an_engine_scoped_recoverable_key() {
-        server_setup_atomically_publishes_scoped_key(crate::databases::server_setup::Engine::Postgres);
+        server_setup_atomically_publishes_scoped_key(
+            crate::databases::server_setup::Engine::Postgres,
+        );
     }
 
     #[test]
     fn sqlserver_setup_atomically_publishes_an_engine_scoped_recoverable_key() {
-        server_setup_atomically_publishes_scoped_key(crate::databases::server_setup::Engine::SqlServer);
+        server_setup_atomically_publishes_scoped_key(
+            crate::databases::server_setup::Engine::SqlServer,
+        );
     }
 
-    fn server_setup_atomically_publishes_scoped_key(engine: crate::databases::server_setup::Engine) {
+    fn server_setup_atomically_publishes_scoped_key(
+        engine: crate::databases::server_setup::Engine,
+    ) {
         use crate::{
             auth::presence::Observation,
             coordinator::{ApprovalIntent, DocumentTarget},
@@ -2451,10 +2460,18 @@ mod tests {
         assert!(ledger.resource(binding.resource, READER.record_id).is_err());
         let other_engine = match engine {
             Engine::Postgres => ledger.sqlserver_resource(
-                binding.resource, READER.record_id, READER.principal, collection, binding.destination,
+                binding.resource,
+                READER.record_id,
+                READER.principal,
+                collection,
+                binding.destination,
             ),
             Engine::SqlServer => ledger.postgres_resource(
-                binding.resource, READER.record_id, READER.principal, collection, binding.destination,
+                binding.resource,
+                READER.record_id,
+                READER.principal,
+                collection,
+                binding.destination,
             ),
         };
         assert!(other_engine.is_err());
@@ -4177,13 +4194,13 @@ mod tests {
     #[test]
     fn sealed_backup_needs_no_recovery_keys_and_restores_with_them() {
         use vault_backup::RestoreReview;
-        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
-        use vault_protocol::broker::protected_policy::{Edit, EditAction, EditRequest};
         use vault_core::storage::{
             envelope::{RecoverySecret, backup_seal::BackupSealKey},
             manifest::ManifestId,
             sqlite::Store,
         };
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        use vault_protocol::broker::protected_policy::{Edit, EditAction, EditRequest};
 
         let scratch = Scratch::new();
         let mut ledger = Ledger::create(&scratch.path(), ledger_key()).unwrap();
@@ -4267,7 +4284,14 @@ mod tests {
         #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
         let summary: Vec<_> = folders
             .iter()
-            .map(|folder| (folder.collection[0], folder.anchor[0], folder.mounted, &*folder.path))
+            .map(|folder| {
+                (
+                    folder.collection[0],
+                    folder.anchor[0],
+                    folder.mounted,
+                    &*folder.path,
+                )
+            })
             .collect();
         assert_eq!(folders.len(), 2);
         #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
@@ -7303,15 +7327,32 @@ mod tests {
         let setup = CollectionSetup {
             credential: READER,
             credential_envelope: old_key.wrap_collection(&key).unwrap(),
-            recovery: CollectionRecoveryRecord { recipient: recovery_identity, envelope },
+            recovery: CollectionRecoveryRecord {
+                recipient: recovery_identity,
+                envelope,
+            },
             inventory: [91; 32],
         };
-        ledger.connection.execute(
-            "INSERT INTO folder_migration VALUES(?1,?2,?3)",
-            params![collection.collection.as_slice(), collection.key_id.as_slice(), &[0u8][..]],
-        ).unwrap();
-        folder_migration::write_root(&ledger.connection, &ledger.key, collection, &setup, root, true)
+        ledger
+            .connection
+            .execute(
+                "INSERT INTO folder_migration VALUES(?1,?2,?3)",
+                params![
+                    collection.collection.as_slice(),
+                    collection.key_id.as_slice(),
+                    &[0u8][..]
+                ],
+            )
             .unwrap();
+        folder_migration::write_root(
+            &ledger.connection,
+            &ledger.key,
+            collection,
+            &setup,
+            root,
+            true,
+        )
+        .unwrap();
         assert!(!ledger.resolves_to(READER.principal, READER.record_id, new_id.record_id));
         attempt(&mut ledger, 4).unwrap();
         // Restore and stop accept the live key for a policy naming the lost one.
@@ -7320,8 +7361,18 @@ mod tests {
         assert!(!ledger.resolves_to(PrincipalId([65; 16]), READER.record_id, new_id.record_id));
         // A dedicated-root folder has only a checkpoint, never a setup row.
         assert!(ledger.collection_setup(collection).unwrap().is_none());
-        assert!(ledger.collection_envelope(collection, new_id).unwrap().is_some());
-        assert!(ledger.collection_envelope(collection, READER).unwrap().is_none());
+        assert!(
+            ledger
+                .collection_envelope(collection, new_id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            ledger
+                .collection_envelope(collection, READER)
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             ledger.recovery_collections(READER.record_id, READER.principal, recovery_identity),
             Err(Error::AlreadyReplaced)
@@ -7362,11 +7413,18 @@ mod tests {
         assert_eq!(folder.setup.credential, new_id);
         assert_eq!(folder.setup.inventory, setup.inventory);
         assert!(folder.setup.recovery == setup.recovery);
-        let folder_key = new_key.unwrap_collection(collection, &folder.setup.credential_envelope).unwrap();
+        let folder_key = new_key
+            .unwrap_collection(collection, &folder.setup.credential_envelope)
+            .unwrap();
         assert_eq!(store.head(&folder_key).unwrap(), Some(head));
         for (resource, name) in documents {
-            assert_eq!(ledger.resource(resource, new_id.record_id).unwrap().envelope,
-                folder.setup.credential_envelope);
+            assert_eq!(
+                ledger
+                    .resource(resource, new_id.record_id)
+                    .unwrap()
+                    .envelope,
+                folder.setup.credential_envelope
+            );
             let restored = ledger.resource(resource, new_id.record_id).unwrap();
             assert_eq!(restored.name.as_str(), name);
             let recovered = new_key

@@ -11,16 +11,20 @@ use super::{
 use crate::{
     auth::ledger::windows_key,
     ipc::windows::service_user_sid,
+    sessions::RevokeReason,
     sharing::{
         EndpointPins, ExchangeError, PreparedLocalSharedView, PreparedSharedView, SharedHostRoute,
         WindowsBrokerSigningKey,
     },
-    sessions::RevokeReason,
     windows_security::pin_service_directory,
 };
 
 pub(in crate::host::broker) struct SharedViewError(
-    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))] RevokeReason,
+    #[cfg_attr(
+        not(all(feature = "winfsp-pilot", mexasafe_native_workspace)),
+        allow(dead_code)
+    )]
+    RevokeReason,
 );
 
 impl SharedViewError {

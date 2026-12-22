@@ -12,9 +12,7 @@ use vault_protocol::{
 
 use crate::{coordinator::DomainRoleReview, domain::DirectoryReview};
 
-use super::{
-    Configuration, Coordinator, InteractiveSession, LaunchIdentity, ManagedDocumentGrant,
-};
+use super::{Configuration, Coordinator, InteractiveSession, LaunchIdentity, ManagedDocumentGrant};
 
 pub(super) fn require_review(
     authority: &Coordinator,
@@ -231,7 +229,10 @@ mod tests {
         let first = bind_managed_scope(base, &roles, &directory, audit);
         assert_eq!(bind_managed_scope(base, &roles, &directory, audit), first);
         assert_ne!(bind_managed_scope(base, &roles, &directory, None), first);
-        assert_ne!(bind_managed_scope(base, &roles, &directory, Some([5; 32])), first);
+        assert_ne!(
+            bind_managed_scope(base, &roles, &directory, Some([5; 32])),
+            first
+        );
         for other in [
             DirectoryReview::new("other.example.invalid", "S-1-5-21-1-2-3").unwrap(),
             DirectoryReview::new("dc.example.invalid", "S-1-5-21-1-2-4").unwrap(),

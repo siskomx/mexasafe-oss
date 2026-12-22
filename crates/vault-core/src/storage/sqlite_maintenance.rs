@@ -18,8 +18,7 @@ use super::{
     envelope::CollectionKey,
     manifest::{ManifestId, Target},
     sqlite::{Error, HistoryReview, load_directory, load_object, read_record},
-    sqlite_edit_checkpoints as edit_checkpoints,
-    sqlite_prune as prune,
+    sqlite_edit_checkpoints as edit_checkpoints, sqlite_prune as prune,
     sqlite_quota::{self as quota, QuotaKind},
     sqlite_retention as retention,
 };

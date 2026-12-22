@@ -125,13 +125,19 @@ impl Opens {
             {
                 // Possible ransomware outranks advice to keep the folder open.
                 if mount.recent_bulk_change() {
-                    return Ok(State::BulkChange { collection: entry.collection });
+                    return Ok(State::BulkChange {
+                        collection: entry.collection,
+                    });
                 }
                 if mount.unsaved_changes() {
-                    return Ok(State::Unsaved { collection: entry.collection });
+                    return Ok(State::Unsaved {
+                        collection: entry.collection,
+                    });
                 }
                 if mount.low_capacity(caller) {
-                    return Ok(State::LowCapacity { collection: entry.collection });
+                    return Ok(State::LowCapacity {
+                        collection: entry.collection,
+                    });
                 }
                 // The receipt stays with the process that unlocked.
                 return Ok(State::Unlocked {
@@ -234,15 +240,15 @@ pub(super) fn register(
     let catalog = &settings.folder.as_ref().ok_or(Refusal::Denied)?.catalog;
     // The protected assignment pins the original enrollment. The service resolves
     // its live descendant at startup or after authenticated replacement.
-    let root = catalog.local_enrollment_roots.get(&(execution.principal, request.vault))
+    let root = catalog
+        .local_enrollment_roots
+        .get(&(execution.principal, request.vault))
         .ok_or(Refusal::Denied)?;
     let folder = catalog
         .vaults
         .get(&request.vault)
         .and_then(|vault| vault.first_imports.get(&request.collection))
-        .filter(|folder| {
-            folder.operator == execution.principal && folder.credential == *root
-        })
+        .filter(|folder| folder.operator == execution.principal && folder.credential == *root)
         .filter(|folder| {
             request
                 .anchor
@@ -271,7 +277,10 @@ pub(super) fn register(
     if queue.len() >= QUEUE_CAPACITY {
         return Err(Refusal::Unavailable.into());
     }
-    let paths = settings.folder.as_ref().and_then(|provider| provider.catalog.vaults.get(&request.vault))
+    let paths = settings
+        .folder
+        .as_ref()
+        .and_then(|provider| provider.catalog.vaults.get(&request.vault))
         .ok_or(Refusal::Denied)?;
     require_no_pending_release(&paths.ledger_directory, folder.collection, None)?;
     let convert = source_exists(&launch, &path).map_err(|_| Refusal::Denied)?;
@@ -397,8 +406,14 @@ impl Broker {
             return revoke(&authority, session, RevokeReason::VerificationFailed);
         };
         let vault = unlock.intent.vault;
-        let managed = self.configuration.managed_directory_reviews.contains_key(&vault)
-            || self.configuration.managed_audit_bindings.contains_key(&vault);
+        let managed = self
+            .configuration
+            .managed_directory_reviews
+            .contains_key(&vault)
+            || self
+                .configuration
+                .managed_audit_bindings
+                .contains_key(&vault);
         let task = thread::Builder::new()
             .name("mexasafe-protected-folder-approval".into())
             .spawn(move || {
@@ -494,17 +509,25 @@ impl Broker {
 }
 
 impl Approved {
-    pub(super) fn activate(mut self, runtime: &mut Runtime, staging: &Path) -> Result<(), WorkerError> {
+    pub(super) fn activate(
+        mut self,
+        runtime: &mut Runtime,
+        staging: &Path,
+    ) -> Result<(), WorkerError> {
         let collection = self.folder.mounted_store().1.key.identity();
-        require_no_pending_release(&self.ledger_directory, collection, Some(self.folder.session()))
-            .map_err(|_| {
-                #[cfg(test)]
-                super::super::audit_events::record_milestone_3_mount_stage(
-                    self.folder.session(),
-                    "folder-release-check-before-mount",
-                );
-                WorkerError::ProtectedMount
-            })?;
+        require_no_pending_release(
+            &self.ledger_directory,
+            collection,
+            Some(self.folder.session()),
+        )
+        .map_err(|_| {
+            #[cfg(test)]
+            super::super::audit_events::record_milestone_3_mount_stage(
+                self.folder.session(),
+                "folder-release-check-before-mount",
+            );
+            WorkerError::ProtectedMount
+        })?;
         runtime.attach_protected_folder(
             self.folder,
             self.programs,

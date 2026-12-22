@@ -13,10 +13,9 @@ use windows_sys::Win32::Networking::Ldap::{
     LDAP, LDAP_AUTH_OTHERKIND, LDAP_BERVAL, LDAP_OPT_AUTO_RECONNECT, LDAP_OPT_PROTOCOL_VERSION,
     LDAP_OPT_REFERRALS, LDAP_OPT_SEND_TIMEOUT, LDAP_OPT_TIMELIMIT, LDAP_SCOPE_BASE,
     LDAP_SCOPE_SUBTREE, LDAP_SERVER_DOMAIN_SCOPE_OID_W, LDAP_SSL_PORT, LDAP_SUCCESS, LDAP_TIMEVAL,
-    LDAP_VERSION3, LDAPControlW, LDAPMessage,
-    ldap_bind_sW, ldap_connect, ldap_count_entries, ldap_count_references, ldap_first_entry,
-    ldap_get_values_lenW, ldap_msgfree, ldap_next_entry, ldap_search_ext_sW, ldap_set_optionW,
-    ldap_sslinitW, ldap_unbind, ldap_value_free_len,
+    LDAP_VERSION3, LDAPControlW, LDAPMessage, ldap_bind_sW, ldap_connect, ldap_count_entries,
+    ldap_count_references, ldap_first_entry, ldap_get_values_lenW, ldap_msgfree, ldap_next_entry,
+    ldap_search_ext_sW, ldap_set_optionW, ldap_sslinitW, ldap_unbind, ldap_value_free_len,
 };
 
 use super::DirectoryReview;

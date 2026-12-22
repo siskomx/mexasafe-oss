@@ -86,7 +86,10 @@ impl Error {
             Self::SharedHost(SharedHostOpenError::Host(_)) => "shared-enrollment-host-connection",
             Self::SharedHost(SharedHostOpenError::Credential(_)) => "shared-enrollment-vault",
             Self::SharedHost(SharedHostOpenError::Account(error)) => {
-                return Some(format!("shared-enrollment-kerberos-{}", error.audit_reason()));
+                return Some(format!(
+                    "shared-enrollment-kerberos-{}",
+                    error.audit_reason()
+                ));
             }
             Self::SharedHost(SharedHostOpenError::Enrollment(_)) | Self::SharedOffer(_) => {
                 "shared-enrollment-offer"
@@ -264,9 +267,10 @@ impl<'a> InitialEnrollment<'a> {
                     .exchange_shared_enrollment(&offer, &model, deadline, current, host)
                     .map_err(Error::Exchange)?;
                 child
-                    .wait_for_exit(Duration::from_secs(1).min(
-                        deadline.saturating_duration_since(Instant::now()),
-                    ))
+                    .wait_for_exit(
+                        Duration::from_secs(1)
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    )
                     .map_err(Error::Isolation)?;
                 Ok(prepared)
             };
@@ -363,7 +367,8 @@ fn software_enrollment(
         offer.binding.challenge,
     )
     .map_err(|error| Error::Exchange(prompt::Error::Registration(error)))?;
-    let (leaf, leaf_key) = crate::host::installed::milestone_3_attestation().map_err(Error::Fixture)?;
+    let (leaf, leaf_key) =
+        crate::host::installed::milestone_3_attestation().map_err(Error::Fixture)?;
     let identity = host.identity();
     let capture = {
         let fixture = fixture.lock().map_err(|_| unavailable())?;

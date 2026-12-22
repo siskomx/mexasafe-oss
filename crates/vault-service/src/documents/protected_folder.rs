@@ -10,8 +10,10 @@ pub(crate) mod shared_file;
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
 mod stop;
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(crate) use stop::{EncryptedStopStage, StopSpaceError, StopStageIdentity, StopTree,
-    bind_stop_destination, directory_identity, stop_stage_path};
+pub(crate) use stop::{
+    EncryptedStopStage, StopSpaceError, StopStageIdentity, StopTree, bind_stop_destination,
+    directory_identity, stop_stage_path,
+};
 #[cfg(test)]
 mod revision_cost;
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
@@ -457,29 +459,61 @@ mod tests {
         assert!(page.revisions.contains(&retained.sequence));
         assert!(page.saved_at.iter().all(Option::is_some));
         let listing = folder.history_contents("", retained.sequence, 0).unwrap();
-        assert!(listing.entries.iter().any(|item| item.name == "Report.docx" && item.missing));
-        let copy = folder.review_file_restore(COPY_FOLDER, page.current, retained.sequence).unwrap();
-        let replace = folder.review_file_restore(WHOLE_FOLDER, page.current, retained.sequence).unwrap();
+        assert!(
+            listing
+                .entries
+                .iter()
+                .any(|item| item.name == "Report.docx" && item.missing)
+        );
+        let copy = folder
+            .review_file_restore(COPY_FOLDER, page.current, retained.sequence)
+            .unwrap();
+        let replace = folder
+            .review_file_restore(WHOLE_FOLDER, page.current, retained.sequence)
+            .unwrap();
         assert_ne!(copy.digest(), replace.digest());
         assert!(folder.prepare_folder_recovery(&copy, || false).is_err());
         assert_eq!(folder.head().unwrap().sequence, page.current);
-        let copied = folder.prepare_folder_recovery(&copy, || true).unwrap().publish().unwrap();
+        let copied = folder
+            .prepare_folder_recovery(&copy, || true)
+            .unwrap()
+            .publish()
+            .unwrap();
         assert!(folder.prepare_folder_recovery(&replace, || true).is_err());
         let name = format!("Recovered {}", retained.sequence);
-        let copied_file = folder.entry(&format!("{name}\\Report.docx")).unwrap().unwrap();
+        let copied_file = folder
+            .entry(&format!("{name}\\Report.docx"))
+            .unwrap()
+            .unwrap();
         let mut content = Vec::new();
         folder.read(&copied_file.target, &mut content).unwrap();
         assert_eq!(content, b"saved version");
         assert!(folder.entry("Report.docx").unwrap().is_none());
-        let review = folder.review_file_restore(WHOLE_FOLDER, copied.sequence, retained.sequence).unwrap();
-        let restored = folder.prepare_folder_recovery(&review, || true).unwrap().publish().unwrap();
+        let review = folder
+            .review_file_restore(WHOLE_FOLDER, copied.sequence, retained.sequence)
+            .unwrap();
+        let restored = folder
+            .prepare_folder_recovery(&review, || true)
+            .unwrap()
+            .publish()
+            .unwrap();
         assert_eq!(restored.sequence, copied.sequence + 1);
         assert!(folder.entry("Report.docx").unwrap().is_some());
         assert_eq!(folder.store.head_at(&key, copied.sequence).unwrap(), copied);
         let child = folder.entry("Subfolder").unwrap().unwrap().target;
-        folder.change(Change::Delete { path: "Subfolder", expected: &child }, publish).unwrap();
+        folder
+            .change(
+                Change::Delete {
+                    path: "Subfolder",
+                    expected: &child,
+                },
+                publish,
+            )
+            .unwrap();
         let current = folder.head().unwrap();
-        let review = folder.review_file_restore(r"Subfolder\Report.docx", current.sequence, nested.sequence).unwrap();
+        let review = folder
+            .review_file_restore(r"Subfolder\Report.docx", current.sequence, nested.sequence)
+            .unwrap();
         folder.restore_file(&review, || Ok(()), publish).unwrap();
         let recovered = folder.entry(r"Subfolder\Report.docx").unwrap().unwrap();
         let mut bytes = Vec::new();
@@ -516,7 +550,9 @@ mod tests {
             route: &[],
         };
         let path = r"Work\Report.docx";
-        folder.change(Change::NewDirectory("Work"), publish).unwrap();
+        folder
+            .change(Change::NewDirectory("Work"), publish)
+            .unwrap();
         let mut target = folder
             .change(Change::NewFile(path), publish)
             .unwrap()
@@ -556,9 +592,19 @@ mod tests {
         assert_eq!(after.revisions, before.revisions[..2]);
         assert_eq!(after.saved_at, before.saved_at[..2]);
         let two = after.revisions[1];
-        assert!(folder.review_file_restore(WHOLE_FOLDER, after.current, two).is_err());
-        assert!(folder.review_file_restore(path, after.current, before.revisions[2]).is_err());
-        let review = folder.review_file_restore(path, after.current, two).unwrap();
+        assert!(
+            folder
+                .review_file_restore(WHOLE_FOLDER, after.current, two)
+                .is_err()
+        );
+        assert!(
+            folder
+                .review_file_restore(path, after.current, before.revisions[2])
+                .is_err()
+        );
+        let review = folder
+            .review_file_restore(path, after.current, two)
+            .unwrap();
         folder.restore_file(&review, || Ok(()), publish).unwrap();
         let restored = folder.entry(path).unwrap().unwrap().target;
         let mut bytes = Vec::new();

@@ -209,7 +209,9 @@ pub fn request_managed_review(
         match request_machine_managed_review(id, request, exchange_deadline) {
             Ok(Ok(Some(page))) => return Ok((page, (request.kind != Kind::History).then_some(id))),
             Ok(Err(Refusal::Denied)) => {
-                return Err("Review requires policy management permission for a configured domain vault.");
+                return Err(
+                    "Review requires policy management permission for a configured domain vault.",
+                );
             }
             Ok(Ok(None)) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(150));

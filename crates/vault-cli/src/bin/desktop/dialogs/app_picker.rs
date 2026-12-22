@@ -58,7 +58,10 @@ impl Picker<'_> {
         if self.scope.metadata {
             tr("File details", "Detalles del archivo")
         } else if self.scope.resuming && entry.checkpoint_resume {
-            tr("Saved version or checkpoint", "Versión guardada o punto de control")
+            tr(
+                "Saved version or checkpoint",
+                "Versión guardada o punto de control",
+            )
         } else if self.scope.resuming {
             tr("Open saved version", "Abrir versión guardada")
         } else if entry.edit_granted {
@@ -116,7 +119,10 @@ pub(crate) fn choose_app(
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| picker.entries.get(index))
             .map(|entry| Some(AppChoice::Profile(entry.profile)))
-            .ok_or(tr("Could not display the approved apps.", "No se pudieron mostrar las aplicaciones autorizadas.")),
+            .ok_or(tr(
+                "Could not display the approved apps.",
+                "No se pudieron mostrar las aplicaciones autorizadas.",
+            )),
     }
 }
 
@@ -221,12 +227,24 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     };
     let footer = picker.list_height() + 53;
     let access = match picker.scope.mode {
-        Some(Mode::View) => localized_wide!("This session requests view access.", "Esta sesión solicita acceso de lectura."),
+        Some(Mode::View) => localized_wide!(
+            "This session requests view access.",
+            "Esta sesión solicita acceso de lectura."
+        ),
         Some(Mode::Edit) if picker.scope.resuming => {
-            localized_wide!("Resuming a draft requires an app with checkpoint support.", "Para continuar el borrador, elige una aplicación compatible con puntos de control.")
+            localized_wide!(
+                "Resuming a draft requires an app with checkpoint support.",
+                "Para continuar el borrador, elige una aplicación compatible con puntos de control."
+            )
         }
-        Some(Mode::Edit) => localized_wide!("This session requests edit access.", "Esta sesión solicita permisos de edición."),
-        None => localized_wide!("Only approved apps can open protected files.", "Solo las aplicaciones autorizadas pueden abrir archivos protegidos."),
+        Some(Mode::Edit) => localized_wide!(
+            "This session requests edit access.",
+            "Esta sesión solicita permisos de edición."
+        ),
+        None => localized_wide!(
+            "Only approved apps can open protected files.",
+            "Solo las aplicaciones autorizadas pueden abrir archivos protegidos."
+        ),
     };
     let mut controls = vec![
         (
@@ -259,9 +277,15 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
         (
             w!("STATIC"),
             if picker.entries.is_empty() {
-                localized_wide!("This page has no approved app for the requested access.", "En esta página no hay aplicaciones autorizadas para el acceso solicitado.")
+                localized_wide!(
+                    "This page has no approved app for the requested access.",
+                    "En esta página no hay aplicaciones autorizadas para el acceso solicitado."
+                )
             } else {
-                localized_wide!("Other apps are unavailable under vault policy.", "La política de la bóveda no permite usar otras aplicaciones.")
+                localized_wide!(
+                    "Other apps are unavailable under vault policy.",
+                    "La política de la bóveda no permite usar otras aplicaciones."
+                )
             },
             SS_CENTERIMAGE,
             POLICY_NOTE,
@@ -306,7 +330,10 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     }
     // SAFETY: Win32 copies each terminated row label, and the controls own their fonts.
     unsafe {
-        SetWindowTextW(window, localized_wide!("Mexasafe · Local vault", "Mexasafe · Bóveda local"));
+        SetWindowTextW(
+            window,
+            localized_wide!("Mexasafe · Local vault", "Mexasafe · Bóveda local"),
+        );
         for (id, font) in [
             (HEADING, appearance::font(true, false)),
             (FILE_NAME, appearance::font(false, true)),

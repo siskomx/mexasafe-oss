@@ -169,7 +169,9 @@ pub fn decode_initial_offer(bytes: &[u8]) -> Result<InitialOffer<'_>, Error> {
         import::POSTGRES_SETUP => {
             import::decode_postgres_setup(bytes).map(InitialOffer::PostgresSetup)
         }
-        import::SQL_SERVER_SETUP => import::decode_sqlserver_setup(bytes).map(InitialOffer::SqlServerSetup),
+        import::SQL_SERVER_SETUP => {
+            import::decode_sqlserver_setup(bytes).map(InitialOffer::SqlServerSetup)
+        }
         migration::OFFER => migration::decode_offer(bytes).map(InitialOffer::Migration),
         migration::COPY_OFFER => migration::decode_copy_offer(bytes).map(InitialOffer::FolderCopy),
         document_change::RESTORE

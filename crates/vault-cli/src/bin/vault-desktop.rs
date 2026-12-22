@@ -310,8 +310,13 @@ fn main() -> ExitCode {
                 None => ExitCode::FAILURE,
             }
         }
-        Ok(false) if arguments.len() == 1 && matches!(arguments[0].to_str(),
-            Some("--setup-en" | "--setup-es" | "--restore-en" | "--restore-es")) => {
+        Ok(false)
+            if arguments.len() == 1
+                && matches!(
+                    arguments[0].to_str(),
+                    Some("--setup-en" | "--setup-es" | "--restore-en" | "--restore-es")
+                ) =>
+        {
             let mode = arguments[0].to_string_lossy();
             window::guided(mode.ends_with("-es"), mode.starts_with("--restore"))
         }

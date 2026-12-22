@@ -1157,7 +1157,14 @@ impl Coordinator {
             vault,
             ManagementPurpose::Recovery(root),
         )?;
-        Ok((RecoveryAttempt { attempt, root, lost }, cancellation))
+        Ok((
+            RecoveryAttempt {
+                attempt,
+                root,
+                lost,
+            },
+            cancellation,
+        ))
     }
 
     pub fn begin_setup(
@@ -1293,7 +1300,9 @@ impl Coordinator {
             #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
             ManagementPurpose::StopProtectedFolder(scope) => {
                 scope.collection.vault == vault
-                    && state.authorize_stop_protected_folder(scope, execution, now).is_ok()
+                    && state
+                        .authorize_stop_protected_folder(scope, execution, now)
+                        .is_ok()
             }
             #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
             ManagementPurpose::ProtectedPolicy(scope) => {
@@ -3020,9 +3029,12 @@ impl Coordinator {
                 && grant.operations.contains(&Operation::ManagePolicy)
         }) {
             *review.assignments.entry(grant.principal).or_default() |= MANAGE_POLICY;
-            review
-                .management
-                .extend(grant.resources.iter().map(|&resource| (grant.principal, resource)));
+            review.management.extend(
+                grant
+                    .resources
+                    .iter()
+                    .map(|&resource| (grant.principal, resource)),
+            );
         }
         for &(principal, scope, credential) in &state.recovery_grants {
             if scope == vault {
@@ -3364,8 +3376,11 @@ impl Coordinator {
         if !state.enrollment_grants.contains(&(caller.principal, vault)) {
             return Err(Error::Denied(Denied::PolicyDenied));
         }
-        if !state.accepting || state.management.is_some() || !state.sessions.is_empty()
-            || !state.managed_documents.is_empty() || !state.shared_documents.is_empty()
+        if !state.accepting
+            || state.management.is_some()
+            || !state.sessions.is_empty()
+            || !state.managed_documents.is_empty()
+            || !state.shared_documents.is_empty()
         {
             return Err(Error::Capacity);
         }

@@ -29,7 +29,9 @@ pub(super) fn run(
             Kind::Folder => Some("Review and approve folder migration in the hardware prompt."),
             Kind::DedicatedRoot => Some("Review and approve creation of the Mexasafe folder."),
             Kind::Sqlite => Some("Review and approve SQLite setup in the hardware prompt."),
-            Kind::SqlServer => Some("Review and approve SQL Server key setup in the hardware prompt."),
+            Kind::SqlServer => {
+                Some("Review and approve SQL Server key setup in the hardware prompt.")
+            }
             Kind::Postgres => {
                 Some("Review and approve PostgreSQL key setup in the hardware prompt.")
             }

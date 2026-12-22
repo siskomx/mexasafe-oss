@@ -41,12 +41,21 @@ impl Revocation {
         use crate::window::home::tr;
         match self {
             Self::Closing => (
-                tr("Locking protected session", "Bloqueando la sesión protegida"),
-                tr("Access ended. Closing the approved app.", "Acceso cerrado. Cerrando el programa autorizado."),
+                tr(
+                    "Locking protected session",
+                    "Bloqueando la sesión protegida",
+                ),
+                tr(
+                    "Access ended. Closing the approved app.",
+                    "Acceso cerrado. Cerrando el programa autorizado.",
+                ),
             ),
             Self::Discarded => (
                 tr("Protected session ended", "Terminó la sesión protegida"),
-                tr("Unsaved changes were discarded.", "Se descartaron los cambios sin guardar."),
+                tr(
+                    "Unsaved changes were discarded.",
+                    "Se descartaron los cambios sin guardar.",
+                ),
             ),
         }
     }
@@ -98,7 +107,10 @@ pub(super) fn update_revocation(window: HWND, state: Option<OpenState>) {
             return;
         }
         let (title, detail) = stage.labels();
-        let caption: Vec<_> = format!("{title}. {detail}").encode_utf16().chain([0]).collect();
+        let caption: Vec<_> = format!("{title}. {detail}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
         SetWindowLongPtrW(notice, GWLP_USERDATA, stage as isize);
         SetWindowTextW(notice, caption.as_ptr());
         position_revocation(window);
@@ -115,7 +127,10 @@ pub(super) fn update_revocation(window: HWND, state: Option<OpenState>) {
         UpdateWindow(notice);
         // This control only contains a fixed outcome, never a document title.
         windows_sys::Win32::UI::Accessibility::NotifyWinEvent(
-            EVENT_OBJECT_LIVEREGIONCHANGED, notice, OBJID_CLIENT, 0,
+            EVENT_OBJECT_LIVEREGIONCHANGED,
+            notice,
+            OBJID_CLIENT,
+            0,
         );
         KillTimer(window, REVOCATION_TIMER);
         if matches!(stage, Revocation::Discarded)
@@ -227,7 +242,11 @@ pub(super) fn draw_revocation(lparam: LPARAM) -> LRESULT {
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         };
-        let stage = if closed { Revocation::Discarded } else { Revocation::Closing };
+        let stage = if closed {
+            Revocation::Discarded
+        } else {
+            Revocation::Closing
+        };
         let (title, detail) = stage.labels();
         line(title, 17, 46);
         SelectObject(dc, font(false, false));
@@ -628,7 +647,9 @@ pub(super) fn refresh_system_colors(window: HWND) {
     // Queue the repaint so Windows can finish processing its settings change.
     unsafe {
         RedrawWindow(
-            window, std::ptr::null(), null_mut(),
+            window,
+            std::ptr::null(),
+            null_mut(),
             RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
         );
     }
@@ -898,7 +919,11 @@ pub(super) fn draw_button(lparam: LPARAM) -> LRESULT {
         } else {
             FillRect(draw.hDC, &draw.rcItem, brush);
             if contrast {
-                let edge = if disabled { COLOR_GRAYTEXT } else { COLOR_BTNTEXT };
+                let edge = if disabled {
+                    COLOR_GRAYTEXT
+                } else {
+                    COLOR_BTNTEXT
+                };
                 FrameRect(draw.hDC, &draw.rcItem, GetSysColorBrush(edge));
             }
         }

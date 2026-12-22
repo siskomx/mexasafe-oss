@@ -294,7 +294,8 @@ pub(super) fn decode_request(
         return Err(InvalidLength);
     }
     match tag {
-        STATUS | MIGRATION_STATUS | SQLITE_STATUS | POSTGRES_STATUS | SQL_SERVER_STATUS | DEDICATED_STATUS
+        STATUS | MIGRATION_STATUS | SQLITE_STATUS | POSTGRES_STATUS | SQL_SERVER_STATUS
+        | DEDICATED_STATUS
             if rest.is_empty() =>
         {
             Ok(Request::Status(RequestId(*first)))
@@ -302,9 +303,8 @@ pub(super) fn decode_request(
         MIGRATION_STATUS if rest == [INCLUDE_VERIFICATION] => {
             Ok(Request::FolderVerificationStatus(RequestId(*first)))
         }
-        STATUS | MIGRATION_STATUS | SQLITE_STATUS | POSTGRES_STATUS | SQL_SERVER_STATUS | DEDICATED_STATUS => {
-            Err(InvalidLength)
-        }
+        STATUS | MIGRATION_STATUS | SQLITE_STATUS | POSTGRES_STATUS | SQL_SERVER_STATUS
+        | DEDICATED_STATUS => Err(InvalidLength),
         REVIEW_FOLDER_INVENTORY => {
             let (collection, path) = rest.split_first_chunk::<16>().ok_or(InvalidLength)?;
             let path = std::str::from_utf8(path).map_err(|_| InvalidLength)?;
@@ -335,7 +335,8 @@ pub(super) fn decode_request(
                 Ok(Request::Inspect { vault, collection })
             }
         }
-        START | MIGRATE | MIGRATE_REVIEWED | SQLITE_START | POSTGRES_START | SQL_SERVER_START | DEDICATED_START => {
+        START | MIGRATE | MIGRATE_REVIEWED | SQLITE_START | POSTGRES_START | SQL_SERVER_START
+        | DEDICATED_START => {
             let (collection, rest) = rest.split_first_chunk().ok_or(InvalidLength)?;
             let (package, rest) = rest.split_first_chunk().ok_or(InvalidLength)?;
             let (unlock_key, mut source) = rest.split_first_chunk().ok_or(InvalidLength)?;

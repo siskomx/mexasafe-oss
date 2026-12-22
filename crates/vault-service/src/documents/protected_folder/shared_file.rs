@@ -18,7 +18,10 @@ pub(crate) struct SharedFileRoute {
     pub(crate) relative_path: String,
 }
 
-#[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+#[cfg(any(
+    test,
+    all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)
+))]
 impl ProtectedStore<'_> {
     pub(crate) fn share_source_resource(&self, path: &str) -> Result<ResourceId, DocumentError> {
         match self.entry(path)?.map(|entry| entry.target) {
@@ -238,7 +241,10 @@ mod tests {
             )
             .unwrap();
         folder.change(Change::NewFile(name), publish).unwrap();
-        assert_eq!(folder.share_source_resource("renamed.xlsx").unwrap(), object);
+        assert_eq!(
+            folder.share_source_resource("renamed.xlsx").unwrap(),
+            object
+        );
         assert_ne!(folder.share_source_resource(name).unwrap(), object);
         assert!(matches!(
             route.target(&folder),

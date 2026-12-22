@@ -32,9 +32,10 @@ const FIRST_APP: isize = 200;
 pub(super) fn choose(window: HWND) -> Result<Option<String>, &'static str> {
     let apps = registered_apps();
     if apps.is_empty() {
-        return Err(
-            tr("No available Windows-registered desktop apps found. Browse for an .exe or .msi.", "No hay aplicaciones de escritorio disponibles registradas en Windows. Busca un archivo .exe o .msi."),
-        );
+        return Err(tr(
+            "No available Windows-registered desktop apps found. Browse for an .exe or .msi.",
+            "No hay aplicaciones de escritorio disponibles registradas en Windows. Busca un archivo .exe o .msi.",
+        ));
     }
     let mut labels = Vec::with_capacity(apps.len());
     for (index, (name, path)) in apps.iter().enumerate() {
@@ -70,7 +71,10 @@ pub(super) fn choose(window: HWND) -> Result<Option<String>, &'static str> {
         .and_then(|index| usize::try_from(index).ok())
         .and_then(|index| apps.get(index))
         .map(|(_, path)| Some(path.clone()))
-        .ok_or(tr("Could not display the installed apps.", "No se pudieron mostrar las aplicaciones instaladas."))
+        .ok_or(tr(
+            "Could not display the installed apps.",
+            "No se pudieron mostrar las aplicaciones instaladas.",
+        ))
 }
 
 unsafe extern "system" fn dialog_proc(
@@ -83,13 +87,22 @@ unsafe extern "system" fn dialog_proc(
     unsafe {
         if message == WM_INITDIALOG {
             let labels = &*(lparam as *const Vec<Vec<u16>>);
-            SetWindowTextW(window, localized_wide!("Mexasafe · Choose an installed app", "Mexasafe · Elegir una aplicación instalada"));
+            SetWindowTextW(
+                window,
+                localized_wide!(
+                    "Mexasafe · Choose an installed app",
+                    "Mexasafe · Elegir una aplicación instalada"
+                ),
+            );
             if !build_controls(
                 window,
                 &[
                     (
                         w!("STATIC"),
-                        localized_wide!("Find by executable name", "Buscar por nombre del archivo ejecutable"),
+                        localized_wide!(
+                            "Find by executable name",
+                            "Buscar por nombre del archivo ejecutable"
+                        ),
                         SS_NOPREFIX,
                         0,
                         [12, 12, 304, 14],

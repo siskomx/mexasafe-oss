@@ -503,7 +503,9 @@ mod tests {
                     profile: PROTECTED_SHARE_PROFILE,
                     key: *key.verifying_key(),
                 },
-                &BTreeSet::from([first, second, unpinned].map(|scope| (scope.vault, scope.resource))),
+                &BTreeSet::from(
+                    [first, second, unpinned].map(|scope| (scope.vault, scope.resource)),
+                ),
                 false,
             )
             .unwrap();

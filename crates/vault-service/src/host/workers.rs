@@ -267,7 +267,10 @@ impl Runtime {
         review: &crate::documents::endpoint::workspace::windows::winfsp::native::protected_mount::MountedStopReview,
     ) -> bool {
         let session = review.source.mount.session;
-        if !self.live_protected_mount(session).is_some_and(|(mount, _)| mount.holds_release_source(review)) {
+        if !self
+            .live_protected_mount(session)
+            .is_some_and(|(mount, _)| mount.holds_release_source(review))
+        {
             return false;
         }
         // The release receipt blocks another attachment. Keep the session
@@ -295,7 +298,10 @@ impl Runtime {
         }
         interactive.require_current().map_err(|error| {
             #[cfg(test)]
-            super::audit_events::record_milestone_3_mount_stage(session, "folder-interactive-check");
+            super::audit_events::record_milestone_3_mount_stage(
+                session,
+                "folder-interactive-check",
+            );
             Error::Interactive(error)
         })?;
         let execution = launch.execution();

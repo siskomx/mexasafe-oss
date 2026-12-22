@@ -743,7 +743,8 @@ impl Coordinator {
         let after = request.after.unwrap_or(ResourceId([0; 16]));
         let mut entries = Vec::with_capacity(PAGE_LIMIT);
         let mut more = false;
-        for &resource in view.range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded)) {
+        for &resource in view.range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+        {
             if Instant::now() >= deadline {
                 return Err(Error::Unavailable);
             }
@@ -759,7 +760,10 @@ impl Coordinator {
             }
         }
         let state = self.authority()?;
-        if !state.accepting || state.policy_revision != policy_revision || Instant::now() >= deadline {
+        if !state.accepting
+            || state.policy_revision != policy_revision
+            || Instant::now() >= deadline
+        {
             return Err(Error::Unavailable);
         }
         if ledger

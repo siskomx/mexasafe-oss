@@ -67,7 +67,10 @@ pub(crate) fn show_migration_result(
         )
     };
     match action as i32 {
-        -1 => Err(crate::window::home::tr("Could not display the migration result.", "No se pudo mostrar el resultado de la migración.")),
+        -1 => Err(crate::window::home::tr(
+            "Could not display the migration result.",
+            "No se pudo mostrar el resultado de la migración.",
+        )),
         OPEN if view.is_ok() => Ok(MigrationResultAction::Open),
         ANOTHER_FOLDER => Ok(MigrationResultAction::AnotherFolder),
         ORIGINALS => Ok(MigrationResultAction::ReviewOriginals),
@@ -91,7 +94,13 @@ unsafe extern "system" fn dialog_proc(
                 let page = &*(lparam as *const ResultPage<'_>);
                 let ready = page.view.is_ok();
                 SetWindowLongPtrW(window, GWLP_USERDATA, isize::from(ready));
-                SetWindowTextW(window, localized_wide!("Mexasafe · Folder migration", "Mexasafe · Migración de carpeta"));
+                SetWindowTextW(
+                    window,
+                    localized_wide!(
+                        "Mexasafe · Folder migration",
+                        "Mexasafe · Migración de carpeta"
+                    ),
+                );
                 let height = if page.inventory.is_empty() { 0 } else { 52 };
                 let note: Vec<_> = page
                     .view
@@ -165,7 +174,10 @@ unsafe extern "system" fn dialog_proc(
                     ),
                     (
                         w!("STATIC"),
-                        localized_wide!("Originals remain outside protection", "Los originales siguen sin protección"),
+                        localized_wide!(
+                            "Originals remain outside protection",
+                            "Los originales siguen sin protección"
+                        ),
                         SS_NOPREFIX,
                         WARNING_TEXT,
                         [47, 118, 305, 14],

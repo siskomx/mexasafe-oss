@@ -689,8 +689,12 @@ fn quota_charges_roll_back_and_v1_migration_accounts_for_retained_history() {
     let mut before = store.quota_usage().unwrap();
     assert!(store.checkpoint_time(&key, head).unwrap().is_some());
     let raw = Connection::open(&path).unwrap();
-    raw.execute("UPDATE commits SET sealed_time=zeroblob(48)", []).unwrap();
-    assert!(matches!(store.checkpoint_time(&key, head), Err(Error::InvalidRecord)));
+    raw.execute("UPDATE commits SET sealed_time=zeroblob(48)", [])
+        .unwrap();
+    assert!(matches!(
+        store.checkpoint_time(&key, head),
+        Err(Error::InvalidRecord)
+    ));
     drop(raw);
     drop(store);
 
@@ -698,10 +702,16 @@ fn quota_charges_roll_back_and_v1_migration_accounts_for_retained_history() {
     before.commits.used = 112;
     for prior_schema in [8, 5, 6, 7] {
         let prior = Connection::open(&path).unwrap();
-        prior.execute_batch("ALTER TABLE commits DROP COLUMN sealed_time;
-            UPDATE quota SET used=112 WHERE kind=3;").unwrap();
+        prior
+            .execute_batch(
+                "ALTER TABLE commits DROP COLUMN sealed_time;
+            UPDATE quota SET used=112 WHERE kind=3;",
+            )
+            .unwrap();
         if prior_schema != 8 {
-            prior.execute("DROP TABLE workspace_checkpoints", []).unwrap();
+            prior
+                .execute("DROP TABLE workspace_checkpoints", [])
+                .unwrap();
         }
         prior
             .pragma_update(None, "user_version", prior_schema)

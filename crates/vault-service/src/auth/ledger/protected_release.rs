@@ -80,7 +80,8 @@ mod windows {
             match (previous.phase, phase) {
                 (ReleasePhase::Reserved, ReleasePhase::Staged(_)) => (),
                 (ReleasePhase::Staged(old), ReleasePhase::Publishing(new))
-                | (ReleasePhase::Publishing(old), ReleasePhase::Published(new)) if old == new => (),
+                | (ReleasePhase::Publishing(old), ReleasePhase::Published(new))
+                    if old == new => {}
                 _ => return Err(Error::ApprovalMismatch),
             }
             let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;

@@ -56,7 +56,10 @@ pub(crate) const COLLECTION_TEMP_ID: [u8; 16] = *b"mexasafe.tempdir";
 /// the mount root otherwise. The only place that builds this path.
 pub(crate) fn app_temp_directory(root: &str, collection: bool) -> String {
     if collection {
-        format!("{}\\{COLLECTION_TEMP_DIRECTORY}", root.trim_end_matches('\\'))
+        format!(
+            "{}\\{COLLECTION_TEMP_DIRECTORY}",
+            root.trim_end_matches('\\')
+        )
     } else {
         root.to_owned()
     }

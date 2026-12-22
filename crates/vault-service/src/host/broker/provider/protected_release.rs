@@ -337,9 +337,7 @@ impl Provider {
                     .ok_or(State::Published)?;
                 let key = assertion
                     .into_recipient_key()
-                    .and_then(|key| {
-                        key.unwrap_collection(scope.collection, &envelope)
-                    })
+                    .and_then(|key| key.unwrap_collection(scope.collection, &envelope))
                     .map_err(|_| State::Published)?;
                 let (mut store, _storage) =
                     open_document_store(paths, &owner, scope.collection, None)

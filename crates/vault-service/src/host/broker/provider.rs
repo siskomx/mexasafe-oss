@@ -6,9 +6,9 @@ mod protected_policy;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(super) mod protected_programs;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(super) mod protected_restore;
-#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(super) mod protected_release;
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(super) mod protected_restore;
 pub(super) mod retention;
 mod shared_view;
 pub(super) use file_import::{FileCopyJob, FileCopySource};

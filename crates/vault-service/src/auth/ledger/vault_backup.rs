@@ -31,9 +31,9 @@ pub use super::protected_policy::KnownFolder;
 mod manifest;
 #[cfg(windows)]
 mod pull;
+pub(crate) use pull::expose_receipt;
 #[cfg(windows)]
 pub use pull::fetch_archive;
-pub(crate) use pull::expose_receipt;
 #[cfg(windows)]
 pub mod replica;
 mod review;

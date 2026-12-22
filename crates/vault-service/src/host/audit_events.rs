@@ -134,7 +134,14 @@ pub(crate) fn publish_protected_storage(
     } else {
         EVENTLOG_WARNING_TYPE
     };
-    publish("MexasafeApplications", 4216, severity, session.0, state, reason);
+    publish(
+        "MexasafeApplications",
+        4216,
+        severity,
+        session.0,
+        state,
+        reason,
+    );
 }
 
 pub(super) fn publish_workspace_lifecycle_failure(

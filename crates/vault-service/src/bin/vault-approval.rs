@@ -242,10 +242,18 @@ fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_
         }
         Action::EditProtectedPolicy { change, .. } => {
             let summary = match change {
-                ProtectedPolicyChange::AddFolder => "Register a protected folder. In-place conversion requires approval when you unlock it.",
-                ProtectedPolicyChange::RemoveFolder => "Remove an unused protected folder assignment. This does not export or delete vault history.",
-                ProtectedPolicyChange::AddProgram => "Allow this program to read and change files while a protected folder is unlocked.",
-                ProtectedPolicyChange::RemoveProgram => "Remove this program from the protected folder allow-list.",
+                ProtectedPolicyChange::AddFolder => {
+                    "Register a protected folder. In-place conversion requires approval when you unlock it."
+                }
+                ProtectedPolicyChange::RemoveFolder => {
+                    "Remove an unused protected folder assignment. This does not export or delete vault history."
+                }
+                ProtectedPolicyChange::AddProgram => {
+                    "Allow this program to read and change files while a protected folder is unlocked."
+                }
+                ProtectedPolicyChange::RemoveProgram => {
+                    "Remove this program from the protected folder allow-list."
+                }
             };
             let signer = match change {
                 ProtectedPolicyChange::AddProgram | ProtectedPolicyChange::RemoveProgram => {
@@ -281,9 +289,15 @@ fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_
                 access_duration(scope.verify_for_ms),
             );
         }
-        Action::CopyCollection { current, retained, .. } => {
-            return format!("Folder  {}\nUser  {}\n\nCopy checkpoint {retained} into a new protected subfolder named Recovered {retained}. Current revision  {current}. Existing files stay in place. Approval expires in {}.",
-                scope.application_label, scope.user_label, access_duration(scope.verify_for_ms));
+        Action::CopyCollection {
+            current, retained, ..
+        } => {
+            return format!(
+                "Folder  {}\nUser  {}\n\nCopy checkpoint {retained} into a new protected subfolder named Recovered {retained}. Current revision  {current}. Existing files stay in place. Approval expires in {}.",
+                scope.application_label,
+                scope.user_label,
+                access_duration(scope.verify_for_ms)
+            );
         }
         Action::RestoreCollection {
             collection,
@@ -1042,10 +1056,18 @@ mod native {
             Action::EditProtectedPolicy { change, .. } => {
                 use vault_protocol::prompt::document_change::ProtectedPolicyChange;
                 let (heading, button) = match change {
-                    ProtectedPolicyChange::AddFolder => ("Add this protected folder?", "Approve folder"),
-                    ProtectedPolicyChange::RemoveFolder => ("Remove this folder assignment?", "Approve removal"),
-                    ProtectedPolicyChange::AddProgram => ("Add this allowed program?", "Approve program"),
-                    ProtectedPolicyChange::RemoveProgram => ("Remove this allowed program?", "Approve removal"),
+                    ProtectedPolicyChange::AddFolder => {
+                        ("Add this protected folder?", "Approve folder")
+                    }
+                    ProtectedPolicyChange::RemoveFolder => {
+                        ("Remove this folder assignment?", "Approve removal")
+                    }
+                    ProtectedPolicyChange::AddProgram => {
+                        ("Add this allowed program?", "Approve program")
+                    }
+                    ProtectedPolicyChange::RemoveProgram => {
+                        ("Remove this allowed program?", "Approve removal")
+                    }
                 };
                 ("Mexasafe protected folder policy", heading, button)
             }

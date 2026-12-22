@@ -208,7 +208,13 @@ mod tests {
             Request::RevokeProtected(invitation),
         ] {
             let frame = encode_request(id, request).unwrap();
-            assert_eq!(decode_command(&frame), Ok(Command::Share { id, command: request }));
+            assert_eq!(
+                decode_command(&frame),
+                Ok(Command::Share {
+                    id,
+                    command: request
+                })
+            );
         }
         assert!(encode_request(id, Request::ReinstateHosted(invitation)).is_err());
         let reply = encode_reply(id, Ok(State::Offered));

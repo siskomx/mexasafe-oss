@@ -151,8 +151,13 @@ fn offline_recovery(args: &[std::ffi::OsString]) -> ExitCode {
         && expected.len() <= 1
         && command == "check-backup-copy"
     {
-        let checked =
-            check_backup_copy(check.as_ref(), copy.as_ref(), checkpoint, expected.first(), None);
+        let checked = check_backup_copy(
+            check.as_ref(),
+            copy.as_ref(),
+            checkpoint,
+            expected.first(),
+            None,
+        );
         return match checked {
             Ok(()) => {
                 println!("The backup copy restores completely.");
@@ -279,8 +284,12 @@ fn offline_recovery(args: &[std::ffi::OsString]) -> ExitCode {
         eprintln!(
             "       vault-service pull-vault-backup <vault-id> <manifest-sha256> <source> <destination>"
         );
-        eprintln!("       vault-service check-backup-copy <check-file> <copy> <manifest-sha256> [vault-id]");
-        eprintln!("       vault-service list-backup-folders <check-file> <copy> <manifest-sha256> <new-directory>");
+        eprintln!(
+            "       vault-service check-backup-copy <check-file> <copy> <manifest-sha256> [vault-id]"
+        );
+        eprintln!(
+            "       vault-service list-backup-folders <check-file> <copy> <manifest-sha256> <new-directory>"
+        );
         ExitCode::FAILURE
     };
     if let [command, path] = args
@@ -424,7 +433,10 @@ fn check_backup_copy(
     let text = std::fs::read_to_string(check).map_err(|_| UNREADABLE)?;
     let mut lines = text.lines();
     // Version 2 adds restore identifiers after these lines (ADR 0818).
-    if !matches!(lines.next(), Some("MexasafeBackupCheck\t1" | "MexasafeBackupCheck\t2")) {
+    if !matches!(
+        lines.next(),
+        Some("MexasafeBackupCheck\t1" | "MexasafeBackupCheck\t2")
+    ) {
         return Err(UNREADABLE);
     }
     let vault = lines
@@ -470,7 +482,11 @@ fn check_backup_copy(
             custodian.recipient_key(),
             Checkpoint(checkpoint),
         );
-        let hex = |id: &[u8; 16]| id.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let hex = |id: &[u8; 16]| {
+            id.iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
         for folder in folders.map_err(|_| "The folders in the backup copy could not be read.")? {
             println!(
                 "{}\t{}\t{}\t{}\t{}",

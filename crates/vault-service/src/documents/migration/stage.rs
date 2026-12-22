@@ -823,10 +823,15 @@ mod tests {
     #[ignore = "child process for the encrypted staging interruption test"]
     fn stop_after_encrypted_file_commit() {
         if std::env::var_os("MEXASAFE_STAGE_CHILD").is_some() {
-            interrupted_stage(io::stdin().lock(), &std::env::current_dir().unwrap(), false, || {
-                // Exit without running Rust destructors or closing the store.
-                std::process::exit(85)
-            });
+            interrupted_stage(
+                io::stdin().lock(),
+                &std::env::current_dir().unwrap(),
+                false,
+                || {
+                    // Exit without running Rust destructors or closing the store.
+                    std::process::exit(85)
+                },
+            );
         }
     }
 
@@ -850,7 +855,9 @@ mod tests {
                 let key = CollectionKey::generate(collection).unwrap();
                 let envelope = package.recipient_key().wrap_collection(&key).unwrap();
                 let mut output = fs::File::create_new(&material).unwrap();
-                output.write_all(offline.material_for_offline_custody()).unwrap();
+                output
+                    .write_all(offline.material_for_offline_custody())
+                    .unwrap();
                 output.write_all(&sealed).unwrap();
                 output.write_all(&envelope).unwrap();
                 output.sync_all().unwrap();
@@ -915,7 +922,10 @@ mod tests {
             file_access_after_staging: 3,
         };
         let preflight = Preflight {
-            recovery: CollectionRecoveryRecord { recipient, envelope },
+            recovery: CollectionRecoveryRecord {
+                recipient,
+                envelope,
+            },
             package: &package,
             available_space: &|_| Ok(u64::MAX),
             reserve_bytes: 4096,
@@ -931,7 +941,13 @@ mod tests {
         if !resume {
             let mut store = Store::create(&path, collection).unwrap();
             stage_mapped_folder(
-                &mut store, &key, &inventory, &source, &preflight, || true, plan,
+                &mut store,
+                &key,
+                &inventory,
+                &source,
+                &preflight,
+                || true,
+                plan,
             )
             .unwrap();
             panic!("no encrypted file was committed");
@@ -941,13 +957,21 @@ mod tests {
         assert!(store.head(&key).unwrap().is_none());
         let before = store.quota_usage().unwrap().objects.used;
         assert!(before > 0);
-        let expected = key.folder_stage_id(approved, id(1).volume, id(1).file).unwrap();
+        let expected = key
+            .folder_stage_id(approved, id(1).volume, id(1).file)
+            .unwrap();
         assert!(matches!(
             store.read_directory(&key, expected),
             Err(sqlite::Error::MissingDependency)
         ));
         let root = stage_mapped_folder(
-            &mut store, &key, &inventory, &RecheckOnly(&source), &preflight, || true, plan,
+            &mut store,
+            &key,
+            &inventory,
+            &RecheckOnly(&source),
+            &preflight,
+            || true,
+            plan,
         )
         .unwrap();
         assert_eq!(root, expected);
@@ -958,7 +982,9 @@ mod tests {
         };
         let files = store.read_directory(&key, folder).unwrap();
         let mut bytes = Vec::new();
-        store.read_object(&key, &files[0].target, &mut bytes).unwrap();
+        store
+            .read_object(&key, &files[0].target, &mut bytes)
+            .unwrap();
         assert_eq!(bytes, source.bytes);
         assert!(store.head(&key).unwrap().is_none());
     }

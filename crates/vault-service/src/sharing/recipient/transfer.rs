@@ -216,7 +216,8 @@ impl SharedDocumentConnection<'_> {
                 {
                     current().map_err(ExchangeError::Io)?;
                     let (connection, _) = self.active.as_mut().ok_or(ExchangeError::Closed)?;
-                    connection.0.get_mut().deadline = Some(Instant::now() + super::super::IO_TIMEOUT);
+                    connection.0.get_mut().deadline =
+                        Some(Instant::now() + super::super::IO_TIMEOUT);
                     let reply = snapshot::Reply::Revoked
                         .encode()
                         .map_err(|_| ExchangeError::InvalidDocumentRead)?;

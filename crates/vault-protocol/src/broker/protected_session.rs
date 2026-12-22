@@ -17,10 +17,16 @@ pub enum State {
     Unlocked {
         collection: [u8; 16],
     },
-    BulkChange { collection: [u8; 16] },
-    LowCapacity { collection: [u8; 16] },
+    BulkChange {
+        collection: [u8; 16],
+    },
+    LowCapacity {
+        collection: [u8; 16],
+    },
     /// An app closed a file whose changes the vault could not seal yet.
-    Unsaved { collection: [u8; 16] },
+    Unsaved {
+        collection: [u8; 16],
+    },
     Locking,
 }
 

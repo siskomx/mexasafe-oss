@@ -57,7 +57,9 @@ impl DashboardSession {
             self.burst = matches!(state, Some(State::BulkChange { .. }));
             self.observed = state.map(|state| {
                 let state = match state {
-                    State::BulkChange { collection } | State::LowCapacity { collection } | State::Unsaved { collection } => State::Unlocked { collection },
+                    State::BulkChange { collection }
+                    | State::LowCapacity { collection }
+                    | State::Unsaved { collection } => State::Unlocked { collection },
                     other => other,
                 };
                 (state, Instant::now())

@@ -77,16 +77,28 @@ unsafe fn leaf_identity(data: &WINTRUST_DATA) -> Option<([u8; 32], Option<String
         }
         let der = std::slice::from_raw_parts(cert.pbCertEncoded, cert.cbCertEncoded as usize);
         use windows_sys::Win32::Security::Cryptography::{
-            CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
         };
         let mut name = [0u16; 512];
-        let count = CertGetNameStringW(leaf.pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0,
-            null_mut(), name.as_mut_ptr(), name.len() as u32) as usize;
-        let publisher = (2..name.len()).contains(&count)
+        let count = CertGetNameStringW(
+            leaf.pCert,
+            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            0,
+            null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        ) as usize;
+        let publisher = (2..name.len())
+            .contains(&count)
             .then(|| String::from_utf16(&name[..count - 1]).ok())
             .flatten()
-            .filter(|name| !name.trim().is_empty() && !name.chars().any(|c|
-                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')));
+            .filter(|name| {
+                !name.trim().is_empty()
+                    && !name.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                    })
+            });
         Some((Sha256::digest(der).into(), publisher))
     }
 }

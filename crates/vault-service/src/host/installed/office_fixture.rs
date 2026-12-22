@@ -90,7 +90,8 @@ pub(in crate::host) fn folder_first_fixture_root() -> Option<PathBuf> {
         .then_some(root)
 }
 
-pub(in crate::host) fn milestone_3_authenticator() -> Option<&'static Mutex<SoftwareAuthenticator>> {
+pub(in crate::host) fn milestone_3_authenticator() -> Option<&'static Mutex<SoftwareAuthenticator>>
+{
     let (root, authenticator) = PRESENCE_CONTROL.get()?;
     root.join(MILESTONE_3_KEY_MARKER)
         .is_file()
@@ -206,10 +207,12 @@ pub(in crate::host) fn media_save_fixture_enabled() -> bool {
 pub(in crate::host) fn replacement_fixture() -> Option<&'static Mutex<SoftwareAuthenticator>> {
     let (stage, root) = disposable_stage().ok()?;
     let (active, key) = PRESENCE_CONTROL.get()?;
-    (active == &root && stage.join(SETUP_LAYOUT_MARKER).is_file()
+    (active == &root
+        && stage.join(SETUP_LAYOUT_MARKER).is_file()
         && stage.join("enable-folder-first-import-fixture").is_file()
         && stage.join("enable-replacement-key-fixture").is_file()
-        && !root.join(MILESTONE_3_KEY_MARKER).is_file()).then_some(key.as_ref())
+        && !root.join(MILESTONE_3_KEY_MARKER).is_file())
+    .then_some(key.as_ref())
 }
 
 fn disposable_stage() -> io::Result<(PathBuf, PathBuf)> {
@@ -291,9 +294,7 @@ fn record_launch_privileges(root: &Path) {
 fn prepare(stage: &Path, root: &Path) -> io::Result<Configuration> {
     let mut policy =
         startup_policy().map_err(|error| io::Error::other(format!("policy: {error}")))?;
-    if root.join(MILESTONE_3_KEY_MARKER).is_file()
-        && !policy.shared_client_enrollments.is_empty()
-    {
+    if root.join(MILESTONE_3_KEY_MARKER).is_file() && !policy.shared_client_enrollments.is_empty() {
         return prepare_shared_recipient(policy, root);
     }
     if root.join("enable-collection-save-review-fixture").is_file() {
@@ -316,32 +317,35 @@ fn prepare(stage: &Path, root: &Path) -> io::Result<Configuration> {
     if policy.vaults.len() != 1 {
         return Err(io::Error::other("unexpected disposable enrollment policy"));
     }
-    let (principal, vault, credential) = if setup_layout
-        && root.join(MILESTONE_3_KEY_MARKER).is_file()
-    {
-        let (&vault, paths) = policy.vaults.first_key_value().ok_or_else(untrusted)?;
-        let (principal, credential) = sharing_fixture_owner(
-            vault,
-            paths.first_imports.values().map(|folder| folder.operator),
-            &policy.enrollments,
-            |principal, record| policy.shared_recipients.allows_enrollment(vault, principal, record),
-        )
-        .ok_or_else(untrusted)?;
-        (principal, vault, credential)
-    } else {
-        let owner = match policy.enrollments.iter().next() {
-            Some((&(principal, vault), &credential)) if setup_layout => {
-                (principal, vault, credential)
+    let (principal, vault, credential) =
+        if setup_layout && root.join(MILESTONE_3_KEY_MARKER).is_file() {
+            let (&vault, paths) = policy.vaults.first_key_value().ok_or_else(untrusted)?;
+            let (principal, credential) = sharing_fixture_owner(
+                vault,
+                paths.first_imports.values().map(|folder| folder.operator),
+                &policy.enrollments,
+                |principal, record| {
+                    policy
+                        .shared_recipients
+                        .allows_enrollment(vault, principal, record)
+                },
+            )
+            .ok_or_else(untrusted)?;
+            (principal, vault, credential)
+        } else {
+            let owner = match policy.enrollments.iter().next() {
+                Some((&(principal, vault), &credential)) if setup_layout => {
+                    (principal, vault, credential)
+                }
+                _ => (PRINCIPAL, COLLECTION.vault, CREDENTIAL),
+            };
+            if policy.enrollments.len() != 1
+                || policy.enrollments.get(&(owner.0, owner.1)) != Some(&owner.2)
+            {
+                return Err(io::Error::other("unexpected disposable enrollment policy"));
             }
-            _ => (PRINCIPAL, COLLECTION.vault, CREDENTIAL),
+            owner
         };
-        if policy.enrollments.len() != 1
-            || policy.enrollments.get(&(owner.0, owner.1)) != Some(&owner.2)
-        {
-            return Err(io::Error::other("unexpected disposable enrollment policy"));
-        }
-        owner
-    };
     let paths = policy.vaults.get(&vault).ok_or_else(untrusted)?;
     if !paths.ledger.starts_with(root)
         || paths
@@ -397,14 +401,25 @@ fn prepare(stage: &Path, root: &Path) -> io::Result<Configuration> {
                 }
                 return assemble_with_presence_samples(policy, root, authenticator);
             }
-            Err(crate::auth::ledger::Error::Revoked) if setup_layout
-                && stage.join("enable-replacement-key-fixture").is_file() => {
+            Err(crate::auth::ledger::Error::Revoked)
+                if setup_layout && stage.join("enable-replacement-key-fixture").is_file() =>
+            {
                 // None leaves the revoked record locked. Never enroll over a tombstone.
-                if let Some(id) = ledger.reconcile_credential(principal, credential).map_err(fixture_error)? {
+                if let Some(id) = ledger
+                    .reconcile_credential(principal, credential)
+                    .map_err(fixture_error)?
+                {
                     let current = ledger.current(id).map_err(fixture_error)?;
                     authenticator = SoftwareAuthenticator::replacement_key(
-                        current.credential.recipient(), rp_id, &ledger.folder_first_fixture_seed());
-                    let input = current.credential.request([1; 32]).map_err(fixture_error)?.prf_input();
+                        current.credential.recipient(),
+                        rp_id,
+                        &ledger.folder_first_fixture_seed(),
+                    );
+                    let input = current
+                        .credential
+                        .request([1; 32])
+                        .map_err(fixture_error)?
+                        .prf_input();
                     if !authenticator.restore_fixture_counter(&current, input) {
                         return Err(untrusted());
                     }
@@ -579,7 +594,9 @@ fn sharing_fixture_owner(
     }
     let credential = *enrollments.get(&(owner, vault))?;
     if enrollments.iter().any(|(&(principal, id), &record)| {
-        id != vault || (principal != owner && (record == credential || !remote_recipient(principal, record)))
+        id != vault
+            || (principal != owner
+                && (record == credential || !remote_recipient(principal, record)))
     }) {
         return None;
     }
@@ -593,8 +610,10 @@ fn sharing_fixture_uses_folder_owner_and_accepts_only_distinct_remote_assignment
     let recipient = PrincipalId([1; 16]);
     let credential = [6; 16];
     let remote_record = [7; 16];
-    let enrollments =
-        BTreeMap::from([((owner, vault), credential), ((recipient, vault), remote_record)]);
+    let enrollments = BTreeMap::from([
+        ((owner, vault), credential),
+        ((recipient, vault), remote_record),
+    ]);
     let remote = |principal, record| principal == recipient && record == remote_record;
 
     assert_eq!(
@@ -609,8 +628,10 @@ fn sharing_fixture_uses_folder_owner_and_accepts_only_distinct_remote_assignment
         sharing_fixture_owner(vault, [owner].into_iter(), &enrollments, |_, _| false),
         None
     );
-    let duplicate =
-        BTreeMap::from([((owner, vault), credential), ((recipient, vault), credential)]);
+    let duplicate = BTreeMap::from([
+        ((owner, vault), credential),
+        ((recipient, vault), credential),
+    ]);
     assert_eq!(
         sharing_fixture_owner(vault, [owner].into_iter(), &duplicate, |_, _| true),
         None

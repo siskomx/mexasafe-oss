@@ -321,7 +321,10 @@ fn send_sql_reply<T, E>(
     reply: Reply<'_>,
     deliver: &mut impl FnMut(&[u8]) -> Result<T, E>,
 ) -> Result<T, DispatchError<E>> {
-    if !matches!(reply, Reply::Active(_) | Reply::Written(_) | Reply::Completed) {
+    if !matches!(
+        reply,
+        Reply::Active(_) | Reply::Written(_) | Reply::Completed
+    ) {
         return send(id, reply, deliver);
     }
     if let Some(result) = authority
@@ -363,8 +366,7 @@ fn admission_refusal(error: crate::auth::ledger::Error) -> Reply<'static> {
 mod tests {
     use super::*;
     use crate::{
-        auth::software_authenticator::SoftwareAuthenticator,
-        coordinator::ApprovalIntent,
+        auth::software_authenticator::SoftwareAuthenticator, coordinator::ApprovalIntent,
         sessions::PresenceProfile,
     };
     use vault_core::{
@@ -456,11 +458,21 @@ mod tests {
             let id = RequestId([8; 16]);
             let check = |approved, reply, expected| {
                 let mut count = 0;
-                send_sql_reply(&authority, caller, target, approved, id, reply, &mut |frame| {
-                    count += 1;
-                    assert!(database::decode_reply(id, frame).is_ok_and(|reply| reply == expected));
-                    Ok::<_, ()>(())
-                })
+                send_sql_reply(
+                    &authority,
+                    caller,
+                    target,
+                    approved,
+                    id,
+                    reply,
+                    &mut |frame| {
+                        count += 1;
+                        assert!(
+                            database::decode_reply(id, frame).is_ok_and(|reply| reply == expected)
+                        );
+                        Ok::<_, ()>(())
+                    },
+                )
                 .unwrap();
                 assert_eq!(count, 1);
             };

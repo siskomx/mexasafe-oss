@@ -5,7 +5,10 @@ use vault_protocol::broker::import::Kind;
 
 use crate::{
     auth::{ledger::CurrentEnrollment, verify::VerifiedAssertion},
-    databases::{server_setup::{self, Engine}, sqlite},
+    databases::{
+        server_setup::{self, Engine},
+        sqlite,
+    },
 };
 
 use super::{
@@ -209,7 +212,9 @@ impl DatabaseSetup<'_> {
         let proof = match kind {
             Kind::Postgres => pipe.exchange_postgres_setup(&offer, enrollment, deadline, &current),
             Kind::Sqlite => pipe.exchange_sqlite_setup(&offer, enrollment, deadline, &current),
-            Kind::SqlServer => pipe.exchange_sqlserver_setup(&offer, enrollment, deadline, &current),
+            Kind::SqlServer => {
+                pipe.exchange_sqlserver_setup(&offer, enrollment, deadline, &current)
+            }
             _ => return Err(Error::Binding),
         }
         .map_err(Error::Exchange)?;

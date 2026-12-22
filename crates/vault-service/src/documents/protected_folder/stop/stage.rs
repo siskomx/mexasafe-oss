@@ -274,9 +274,7 @@ impl EncryptedStopStage {
                             dwHighDateTime: (ticks >> 32) as u32,
                         };
                         // SAFETY: the handle has full access and the time is live.
-                        if unsafe {
-                            SetFileTime(file.as_raw_handle(), null(), null(), &time)
-                        } == 0
+                        if unsafe { SetFileTime(file.as_raw_handle(), null(), null(), &time) } == 0
                         {
                             return Err(convert(io::Error::last_os_error()));
                         }

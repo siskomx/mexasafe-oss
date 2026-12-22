@@ -156,7 +156,12 @@ impl Coordinator {
     ) -> Result<(), Error> {
         let mut state = self.authority()?;
         let now = self.now();
-        state.require_management(attempt, ManagementPurpose::StopProtectedFolder(scope), caller, now)?;
+        state.require_management(
+            attempt,
+            ManagementPurpose::StopProtectedFolder(scope),
+            caller,
+            now,
+        )?;
         state.authorize_stop_protected_folder(scope, caller, now)
     }
 
@@ -209,7 +214,13 @@ impl Coordinator {
     ) -> Result<T, PublishError<E>> {
         let mut state = self.authority().map_err(PublishError::Authority)?;
         let now = self.now();
-        state.require_management(attempt, ManagementPurpose::StopProtectedFolder(scope), caller, now)
+        state
+            .require_management(
+                attempt,
+                ManagementPurpose::StopProtectedFolder(scope),
+                caller,
+                now,
+            )
             .and_then(|()| state.authorize_stop_protected_folder(scope, caller, now))
             .map_err(PublishError::Authority)?;
         let recipient = assertion.recipient();
@@ -223,7 +234,9 @@ impl Coordinator {
             || presence.profile != PresenceProfile::ConnectionMonitored
             || presence.valid_until <= now
         {
-            return Err(PublishError::Authority(Error::Denied(Denied::InvalidApproval)));
+            return Err(PublishError::Authority(Error::Denied(
+                Denied::InvalidApproval,
+            )));
         }
         if retire {
             state.protected_policy_reload.insert(scope.collection.vault);
@@ -239,22 +252,32 @@ impl Authority {
         caller: ExecutionIdentity,
         now: u64,
     ) -> Result<(), Error> {
-        if !self.enrollment_grants.contains(&(caller.principal, scope.collection.vault)) {
+        if !self
+            .enrollment_grants
+            .contains(&(caller.principal, scope.collection.vault))
+        {
             return Err(Error::Denied(Denied::PolicyDenied));
         }
         if scope.mount.session == SessionId([0; 16]) {
             let allowed = caller == scope.mount_execution
                 && scope.mount.vault == scope.collection.vault
                 && scope.review != [0; 32]
-                && [Operation::BrowseMetadata, Operation::Restore].into_iter().all(|operation| {
-                    policy::allows(&self.grants, Access {
-                        principal: caller.principal,
-                        vault: scope.collection.vault,
-                        resource: scope.mount.resource,
-                        operation,
-                    })
-                });
-            return allowed.then_some(()).ok_or(Error::Denied(Denied::PolicyDenied));
+                && [Operation::BrowseMetadata, Operation::Restore]
+                    .into_iter()
+                    .all(|operation| {
+                        policy::allows(
+                            &self.grants,
+                            Access {
+                                principal: caller.principal,
+                                vault: scope.collection.vault,
+                                resource: scope.mount.resource,
+                                operation,
+                            },
+                        )
+                    });
+            return allowed
+                .then_some(())
+                .ok_or(Error::Denied(Denied::PolicyDenied));
         }
         self.authorize_protected_restore(scope, caller, now)
     }

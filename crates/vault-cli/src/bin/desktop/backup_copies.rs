@@ -44,10 +44,11 @@ fn settings_path() -> Option<PathBuf> {
 }
 
 pub(super) fn load(vault: VaultId) -> Targets {
-    stamp(vault, "targets").and_then(|path| match path.try_exists() {
-        Ok(false) => settings_path(),
-        _ => Some(path),
-    })
+    stamp(vault, "targets")
+        .and_then(|path| match path.try_exists() {
+            Ok(false) => settings_path(),
+            _ => Some(path),
+        })
         .and_then(|path| fs::read_to_string(path).ok())
         .map(|text| parse(&text))
         .unwrap_or_default()
@@ -59,18 +60,32 @@ pub(super) fn save(vault: VaultId, targets: &Targets) -> Result<(), &'static str
             .trim_end_matches('\\')
             .eq_ignore_ascii_case(drive.trim_end_matches('\\'))
     {
-        return Err(tr("Choose separate locations for the sync folder and USB backup.", "Elige rutas distintas para la carpeta sincronizada y la unidad USB."));
+        return Err(tr(
+            "Choose separate locations for the sync folder and USB backup.",
+            "Elige rutas distintas para la carpeta sincronizada y la unidad USB.",
+        ));
     }
-    let path = stamp(vault, "targets").ok_or(tr("Could not find this account's app data folder.", "No se encontró la carpeta de datos de esta cuenta."))?;
+    let path = stamp(vault, "targets").ok_or(tr(
+        "Could not find this account's app data folder.",
+        "No se encontró la carpeta de datos de esta cuenta.",
+    ))?;
     let mut text = String::new();
     for (name, value) in [("cloud", &targets.cloud), ("drive", &targets.drive)] {
         if let Some(value) = value {
             text.push_str(&format!("{name}\t{value}\n"));
         }
     }
-    fs::create_dir_all(path.parent().ok_or(tr("Could not save the backup folders.", "No se guardaron las carpetas de respaldo. Comprueba los permisos."))?)
-        .and_then(|()| fs::write(path, text))
-        .map_err(|_| tr("Could not save the backup folders.", "No se guardaron las carpetas de respaldo. Comprueba los permisos."))
+    fs::create_dir_all(path.parent().ok_or(tr(
+        "Could not save the backup folders.",
+        "No se guardaron las carpetas de respaldo. Comprueba los permisos.",
+    ))?)
+    .and_then(|()| fs::write(path, text))
+    .map_err(|_| {
+        tr(
+            "Could not save the backup folders.",
+            "No se guardaron las carpetas de respaldo. Comprueba los permisos.",
+        )
+    })
 }
 
 fn stamp(vault: VaultId, kind: &str) -> Option<PathBuf> {
@@ -88,10 +103,21 @@ fn age(vault: VaultId, kind: &str) -> Option<Duration> {
 }
 
 fn record(vault: VaultId, kind: &str, value: &str) -> Result<(), &'static str> {
-    let path = stamp(vault, kind).ok_or(tr("Could not locate backup status.", "No se encontró el estado de los respaldos."))?;
-    fs::create_dir_all(path.parent().ok_or(tr("Missing status folder.", "Falta la carpeta de estado."))?)
-        .and_then(|()| fs::write(path, value))
-        .map_err(|_| tr("Could not save backup status. Check free disk space.", "No se guardó el estado del respaldo. Revisa el espacio disponible."))
+    let path = stamp(vault, kind).ok_or(tr(
+        "Could not locate backup status.",
+        "No se encontró el estado de los respaldos.",
+    ))?;
+    fs::create_dir_all(
+        path.parent()
+            .ok_or(tr("Missing status folder.", "Falta la carpeta de estado."))?,
+    )
+    .and_then(|()| fs::write(path, value))
+    .map_err(|_| {
+        tr(
+            "Could not save backup status. Check free disk space.",
+            "No se guardó el estado del respaldo. Revisa el espacio disponible.",
+        )
+    })
 }
 
 fn destinations(targets: &Targets) -> [(&'static str, &'static str, Option<&str>); 2] {
@@ -113,7 +139,13 @@ fn recorded(vault: VaultId, kind: &str) -> Option<String> {
     let text = fs::read_to_string(stamp(vault, kind)?).ok()?;
     if kind == "local" {
         let (run, hash) = text.split_once('\n')?;
-        if run.len() != 32 || hash.len() != 64 || !run.bytes().chain(hash.bytes()).all(|c| c.is_ascii_hexdigit()) {
+        if run.len() != 32
+            || hash.len() != 64
+            || !run
+                .bytes()
+                .chain(hash.bytes())
+                .all(|c| c.is_ascii_hexdigit())
+        {
             return None;
         }
     }
@@ -121,8 +153,12 @@ fn recorded(vault: VaultId, kind: &str) -> Option<String> {
 }
 
 fn copy_current(vault: VaultId, kind: &str, folder: &str, run: &str) -> bool {
-    let Some(text) = recorded(vault, kind) else { return false };
-    let Some((source, name)) = text.rsplit_once('\n') else { return false };
+    let Some(text) = recorded(vault, kind) else {
+        return false;
+    };
+    let Some((source, name)) = text.rsplit_once('\n') else {
+        return false;
+    };
     source == format!("{run}\n{folder}")
         && run.split_once('\n').is_some_and(|(_, digest)| {
             copy_digest(vault, Path::new(folder), name).as_deref() == Some(digest)
@@ -144,7 +180,11 @@ pub(super) fn due(vault: VaultId) -> bool {
 pub(super) fn health(vault: VaultId) -> String {
     let targets = load(vault);
     let run = recorded(vault, "local").unwrap_or_default();
-    let local = if run.is_empty() { None } else { age(vault, "local") };
+    let local = if run.is_empty() {
+        None
+    } else {
+        age(vault, "local")
+    };
     let label = if local.is_none_or(|age| age >= Duration::from_secs(24 * 60 * 60)) {
         tr("Backup due", "Respaldo pendiente")
     } else {
@@ -167,10 +207,15 @@ pub(super) fn health(vault: VaultId) -> String {
                     checked_current |= checked.as_deref()
                         == Some(format!("{name}\n{digest}\n{}", location.display()).as_str());
                 }
-                format!("{} {}", tr("Copied", "Copia"), elapsed_label(age(vault, kind)))
-            },
-            Some(path) if !Path::new(path).is_dir() =>
-                tr("Folder unavailable", "Carpeta no disponible").to_owned(),
+                format!(
+                    "{} {}",
+                    tr("Copied", "Copia"),
+                    elapsed_label(age(vault, kind))
+                )
+            }
+            Some(path) if !Path::new(path).is_dir() => {
+                tr("Folder unavailable", "Carpeta no disponible").to_owned()
+            }
             Some(_) => tr("Latest copy pending", "Copia pendiente").to_owned(),
         };
         lines.push(format!("{name}    {state}"));
@@ -179,14 +224,25 @@ pub(super) fn health(vault: VaultId) -> String {
         lines.push(space);
     }
     let recovery = if targets.cloud.is_none() && targets.drive.is_none() {
-        tr("Only this PC selected. Add an independent backup.", "Solo este equipo. Agrega un respaldo independiente.")
+        tr(
+            "Only this PC selected. Add an independent backup.",
+            "Solo este equipo. Agrega un respaldo independiente.",
+        )
     } else if !current_copy {
-        tr("No current copy visible. Connect your backup drive or check the sync folder.",
-           "Sin copia actual visible. Conecta la unidad o revisa la carpeta sincronizada.")
+        tr(
+            "No current copy visible. Connect your backup drive or check the sync folder.",
+            "Sin copia actual visible. Conecta la unidad o revisa la carpeta sincronizada.",
+        )
     } else if !checked_current || check_due(vault) {
-        tr("Verify the latest copy with your recovery drive.", "Comprueba la última copia con tu unidad de recuperación.")
+        tr(
+            "Verify the latest copy with your recovery drive.",
+            "Comprueba la última copia con tu unidad de recuperación.",
+        )
     } else {
-        tr("Restore checked. Keep a separate offline copy.", "Restauración comprobada. Guarda una copia sin conexión.")
+        tr(
+            "Restore checked. Keep a separate offline copy.",
+            "Restauración comprobada. Guarda una copia sin conexión.",
+        )
     };
     lines.push(recovery.into());
     lines.join("\r\n")
@@ -257,22 +313,41 @@ pub(super) struct CopyInfo {
 impl CopyInfo {
     pub(super) fn label(&self, vault: VaultId) -> String {
         let path = self.folder.join(&self.name);
-        let verified = recorded(vault, "checked")
-            .is_some_and(|value| value == format!("{}\n{}\n{}", self.name, self.checkpoint, path.display()));
-        let note = if verified { tr(" · Last checked", " · Última verificación") } else { "" };
+        let verified = recorded(vault, "checked").is_some_and(|value| {
+            value == format!("{}\n{}\n{}", self.name, self.checkpoint, path.display())
+        });
+        let note = if verified {
+            tr(" · Last checked", " · Última verificación")
+        } else {
+            ""
+        };
         format!("{} · {}{note}", self.name, self.folder.display())
     }
 
     pub(super) fn check(self, vault: VaultId) -> Result<String, &'static str> {
-        let Self { folder, name, checkpoint } = self;
-        let check = find_check_file().ok_or(tr("Connect exactly one recovery drive, then try again.",
-            "Conecta solo una unidad de recuperación y vuelve a intentarlo."))?;
+        let Self {
+            folder,
+            name,
+            checkpoint,
+        } = self;
+        let check = find_check_file().ok_or(tr(
+            "Connect exactly one recovery drive, then try again.",
+            "Conecta solo una unidad de recuperación y vuelve a intentarlo.",
+        ))?;
         if copy_digest(vault, &folder, &name).as_deref() != Some(checkpoint.as_str()) {
-            return Err(tr("The copy changed. Review backup history again.", "La copia cambió. Vuelve a revisar el historial."));
+            return Err(tr(
+                "The copy changed. Review backup history again.",
+                "La copia cambió. Vuelve a revisar el historial.",
+            ));
         }
         let copy = folder.join(&name);
         let tool = std::env::current_exe()
-            .map_err(|_| tr("Could not find the Mexasafe service program.", "No se encontró el servicio de Mexasafe. Repara la instalación."))?
+            .map_err(|_| {
+                tr(
+                    "Could not find the Mexasafe service program.",
+                    "No se encontró el servicio de Mexasafe. Repara la instalación.",
+                )
+            })?
             .with_file_name("vault-service.exe");
         let passed = Command::new(tool)
             .arg("check-backup-copy")
@@ -283,15 +358,22 @@ impl CopyInfo {
             .output()
             .is_ok_and(|output| output.status.success());
         if !passed {
-            return Err(
-                tr("Could not verify this copy. Check the recovery drive and selected vault before trying again.",
-                   "No se pudo verificar la copia. Revisa la unidad de recuperación y la bóveda seleccionada."),
-            );
+            return Err(tr(
+                "Could not verify this copy. Check the recovery drive and selected vault before trying again.",
+                "No se pudo verificar la copia. Revisa la unidad de recuperación y la bóveda seleccionada.",
+            ));
         }
-        record(vault, "checked", &format!("{name}\n{checkpoint}\n{}", copy.display()))?;
+        record(
+            vault,
+            "checked",
+            &format!("{name}\n{checkpoint}\n{}", copy.display()),
+        )?;
         Ok(format!(
-            "{name}\n{}", tr("This copy restored completely. You can unplug the recovery drive.",
-                "La copia se restauró por completo. Puedes desconectar la unidad de recuperación.")
+            "{name}\n{}",
+            tr(
+                "This copy restored completely. You can unplug the recovery drive.",
+                "La copia se restauró por completo. Puedes desconectar la unidad de recuperación."
+            )
         ))
     }
 }
@@ -300,11 +382,19 @@ pub(super) fn history(vault: VaultId, targets: &Targets) -> Vec<CopyInfo> {
     let mut copies = Vec::new();
     for folder in [&targets.cloud, &targets.drive].into_iter().flatten() {
         let folder = Path::new(folder);
-        let Ok(entries) = fs::read_dir(folder) else { continue };
+        let Ok(entries) = fs::read_dir(folder) else {
+            continue;
+        };
         for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
             if let Some(checkpoint) = copy_digest(vault, folder, &name) {
-                copies.push(CopyInfo { folder: folder.to_owned(), name, checkpoint });
+                copies.push(CopyInfo {
+                    folder: folder.to_owned(),
+                    name,
+                    checkpoint,
+                });
             }
         }
     }
@@ -314,9 +404,13 @@ pub(super) fn history(vault: VaultId, targets: &Targets) -> Vec<CopyInfo> {
 
 pub(super) fn check_newest(vault: VaultId, targets: &Targets) -> Result<String, &'static str> {
     let local = recorded(vault, "local");
-    let (_, expected) = local.as_deref().and_then(|receipt| receipt.split_once('\n'))
-        .ok_or(tr("Make a new backup or select a specific copy in Backup history.",
-                  "Crea un respaldo o elige una copia en el historial."))?;
+    let (_, expected) = local
+        .as_deref()
+        .and_then(|receipt| receipt.split_once('\n'))
+        .ok_or(tr(
+            "Make a new backup or select a specific copy in Backup history.",
+            "Crea un respaldo o elige una copia en el historial.",
+        ))?;
     history(vault, targets).into_iter()
         .find(|copy| expected == copy.checkpoint)
         .ok_or(tr("No copy of the latest backup is available. Check the drives or choose Backup history.",
@@ -357,7 +451,12 @@ pub(super) fn catch_up(vault: VaultId) -> Result<Vec<Outcome>, &'static str> {
 
 fn request_id() -> Result<RequestId, &'static str> {
     let mut id = [0; 16];
-    getrandom::fill(&mut id).map_err(|_| tr("Could not create a request ID.", "No se pudo identificar la solicitud. Vuelve a intentarlo."))?;
+    getrandom::fill(&mut id).map_err(|_| {
+        tr(
+            "Could not create a request ID.",
+            "No se pudo identificar la solicitud. Vuelve a intentarlo.",
+        )
+    })?;
     Ok(RequestId(id))
 }
 
@@ -379,11 +478,19 @@ fn make_backup(vault: VaultId) -> Result<[u8; 16], &'static str> {
             Ok(Ok(State::Committed(VersionId(run)))) => return Ok(run),
             Ok(Ok(State::Pending(next))) => next,
             Err(BrokerOpenError::Unconfirmed(_)) => ticket.unwrap_or(id),
-            _ => return Err(tr("The backup did not complete.", "El respaldo no se completó.")),
+            _ => {
+                return Err(tr(
+                    "The backup did not complete.",
+                    "El respaldo no se completó.",
+                ));
+            }
         });
         thread::sleep(Duration::from_secs(3));
     }
-    Err(tr("The backup did not finish in time.", "El respaldo no terminó a tiempo."))
+    Err(tr(
+        "The backup did not finish in time.",
+        "El respaldo no terminó a tiempo.",
+    ))
 }
 
 fn destination(vault: VaultId) -> Result<String, &'static str> {
@@ -393,7 +500,10 @@ fn destination(vault: VaultId) -> Result<String, &'static str> {
         Instant::now() + Duration::from_secs(5),
     ) {
         Ok(Ok(Some(root))) => Ok(root),
-        _ => Err(tr("The vault's backup location could not be read. Try again.", "No se pudo leer la ubicación de los respaldos de la bóveda. Inténtalo de nuevo.")),
+        _ => Err(tr(
+            "The vault's backup location could not be read. Try again.",
+            "No se pudo leer la ubicación de los respaldos de la bóveda. Inténtalo de nuevo.",
+        )),
     }
 }
 
@@ -436,7 +546,11 @@ fn local_time() -> [u16; 6] {
 /// The run's checkpoint, as the service wrote it beside the archive.
 fn read_checkpoint(receipt: &Path) -> Option<String> {
     let mut bytes = Vec::new();
-    fs::File::open(receipt).ok()?.take(66).read_to_end(&mut bytes).ok()?;
+    fs::File::open(receipt)
+        .ok()?
+        .take(66)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let (digits, end) = bytes.split_at_checked(64)?;
     (end == b"\n" && digits.iter().all(u8::is_ascii_hexdigit))
         .then(|| String::from_utf8_lossy(digits).into_owned())
@@ -444,13 +558,13 @@ fn read_checkpoint(receipt: &Path) -> Option<String> {
 
 fn copy_name_valid(name: &str) -> bool {
     name.strip_prefix(PREFIX).is_some_and(|stamp| {
-            stamp.len() == 17
-                && stamp.bytes().enumerate().all(|(index, byte)| match index {
-                    4 | 7 => byte == b'-',
-                    10 => byte == b' ',
-                    _ => byte.is_ascii_digit(),
-                })
-        })
+        stamp.len() == 17
+            && stamp.bytes().enumerate().all(|(index, byte)| match index {
+                4 | 7 => byte == b'-',
+                10 => byte == b' ',
+                _ => byte.is_ascii_digit(),
+            })
+    })
 }
 
 fn manifest_digest(bytes: &[u8]) -> String {
@@ -466,7 +580,10 @@ fn manifest_digest(bytes: &[u8]) -> String {
 // Inventory checks detect missing or truncated files without downloading
 // every cloud payload. Full cryptographic verification belongs to restore.
 fn copy_metadata(path: &Path) -> Option<fs::Metadata> {
-    use std::os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle};
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FileAttributeTagInfo,
@@ -478,14 +595,20 @@ fn copy_metadata(path: &Path) -> Option<fs::Metadata> {
     }
     // Cloud placeholders are reparse points too. Inspect the tag without
     // following a redirect and allow only IO_REPARSE_TAG_CLOUD and CLOUD_1..F.
-    let file = fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES)
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path).ok()?;
+        .open(path)
+        .ok()?;
     let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
     // SAFETY: the live file owns the handle and info has the requested layout.
     let ok = unsafe {
-        GetFileInformationByHandleEx(file.as_raw_handle(), FileAttributeTagInfo,
-            (&raw mut info).cast(), size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32)
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
     };
     (ok != 0 && info.ReparseTag & !0xf000 == 0x9000_001a).then_some(meta)
 }
@@ -500,7 +623,9 @@ fn exact_directory(path: &Path, count: usize) -> bool {
         && fs::read_dir(path).is_ok_and(|items| {
             let mut seen = 0;
             for item in items.take(count + 1) {
-                if item.is_err() { return false; }
+                if item.is_err() {
+                    return false;
+                }
                 seen += 1;
             }
             seen == count
@@ -512,22 +637,38 @@ fn sealed_inventory(archive: &Path, bytes: &[u8]) -> Option<Vec<PathBuf>> {
     const TAG: usize = 40;
     const ENTRY: usize = 72;
     let rows = bytes.get(PREFIX..bytes.len().checked_sub(TAG)?)?;
-    if !rows.len().is_multiple_of(ENTRY) || rows.len() / ENTRY > 4096
-        || !exact_directory(archive, rows.len() / ENTRY + 2) { return None; }
+    if !rows.len().is_multiple_of(ENTRY)
+        || rows.len() / ENTRY > 4096
+        || !exact_directory(archive, rows.len() / ENTRY + 2)
+    {
+        return None;
+    }
     let ledger = archive.join("ledger");
-    if !exact_directory(&ledger, 2) || regular_size(&ledger.join("enrollment.db"))? == 0
-        || regular_size(&ledger.join("ledger.manifest"))? == 0 { return None; }
+    if !exact_directory(&ledger, 2)
+        || regular_size(&ledger.join("enrollment.db"))? == 0
+        || regular_size(&ledger.join("ledger.manifest"))? == 0
+    {
+        return None;
+    }
     let mut folders = Vec::new();
     let mut last = None;
     for row in rows.chunks_exact(ENTRY) {
-        if last.is_some_and(|previous: &[u8]| previous >= &row[..32]) { return None; }
+        if last.is_some_and(|previous: &[u8]| previous >= &row[..32]) {
+            return None;
+        }
         last = Some(&row[..32]);
-        let folder = archive.join(format!("collection-{:032x}-{:032x}",
+        let folder = archive.join(format!(
+            "collection-{:032x}-{:032x}",
             u128::from_be_bytes(row[..16].try_into().ok()?),
-            u128::from_be_bytes(row[16..32].try_into().ok()?)));
+            u128::from_be_bytes(row[16..32].try_into().ok()?)
+        ));
         let size = u64::from_le_bytes(row[32..40].try_into().ok()?);
-        if size == 0 || !exact_directory(&folder, 1)
-            || regular_size(&folder.join("vault.db"))? != size { return None; }
+        if size == 0
+            || !exact_directory(&folder, 1)
+            || regular_size(&folder.join("vault.db"))? != size
+        {
+            return None;
+        }
         folders.push(folder);
     }
     Some(folders)
@@ -550,14 +691,20 @@ fn copy_digest(vault: VaultId, folder: &Path, name: &str) -> Option<String> {
     let digest = read_checkpoint(&receipt)?;
     let mut bytes = Vec::new();
     const LIMIT: u64 = 4 * 1024 * 1024;
-    fs::File::open(archive.join("vault.manifest")).ok()?
-        .take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() >= 72 && bytes.len() <= LIMIT as usize
-        && bytes.starts_with(b"MXVBK\0") && matches!(bytes[6], 1..=3)
-        && bytes[7] == 0 && bytes[8..24] == vault.0
+    fs::File::open(archive.join("vault.manifest"))
+        .ok()?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() >= 72
+        && bytes.len() <= LIMIT as usize
+        && bytes.starts_with(b"MXVBK\0")
+        && matches!(bytes[6], 1..=3)
+        && bytes[7] == 0
+        && bytes[8..24] == vault.0
         && manifest_digest(&bytes).eq_ignore_ascii_case(&digest)
         && (bytes[6] != 3 || sealed_inventory(&archive, &bytes).is_some()))
-        .then_some(digest)
+    .then_some(digest)
 }
 
 fn excess(mut names: Vec<String>) -> Vec<String> {
@@ -571,15 +718,21 @@ fn excess(mut names: Vec<String>) -> Vec<String> {
 // Only remove known sealed backup components. A file added after the
 // inventory was read will keep its directory and the detached receipt.
 fn remove_sealed_copy(vault: VaultId, folder: &Path, name: &str) -> Option<()> {
-    if !folder.is_absolute() || !folder.ancestors().all(|ancestor|
-        copy_metadata(ancestor).is_some_and(|meta| meta.is_dir())) {
+    if !folder.is_absolute()
+        || !folder
+            .ancestors()
+            .all(|ancestor| copy_metadata(ancestor).is_some_and(|meta| meta.is_dir()))
+    {
         return None;
     }
     let expected = copy_digest(vault, folder, name)?;
     let archive = folder.join(name);
     let mut bytes = Vec::new();
-    fs::File::open(archive.join("vault.manifest")).ok()?.take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes).ok()?;
+    fs::File::open(archive.join("vault.manifest"))
+        .ok()?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.get(6) != Some(&3) || !manifest_digest(&bytes).eq_ignore_ascii_case(&expected) {
         return None;
     }
@@ -603,14 +756,11 @@ fn prune(vault: VaultId, folder: &Path, latest: &str) {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| {
-            copy_digest(vault, folder, name).is_some()
-        })
+        .filter(|name| copy_digest(vault, folder, name).is_some())
         .collect();
     for name in excess(names) {
         // ponytail: a failed delete keeps an extra copy; the next run retries.
-        if name != latest && remove_sealed_copy(vault, folder, &name).is_some()
-        {
+        if name != latest && remove_sealed_copy(vault, folder, &name).is_some() {
             let _ = fs::remove_file(folder.join(format!("{name}.sha256")));
         }
     }
@@ -631,10 +781,17 @@ pub(super) fn copy_run(
     targets: &Targets,
 ) -> Result<Vec<Outcome>, &'static str> {
     let archive = Path::new(root).join(format!("archive-{:032x}", u128::from_be_bytes(run)));
-    let checkpoint = read_checkpoint(&archive.with_extension("sha256"))
-        .ok_or(tr("The backup was made, but its checkpoint could not be read.", "Se creó el respaldo, pero no se pudo leer el punto de control."))?;
+    let checkpoint = read_checkpoint(&archive.with_extension("sha256")).ok_or(tr(
+        "The backup was made, but its checkpoint could not be read.",
+        "Se creó el respaldo, pero no se pudo leer el punto de control.",
+    ))?;
     let tool = std::env::current_exe()
-        .map_err(|_| tr("Could not find the Mexasafe service program.", "No se encontró el servicio de Mexasafe. Repara la instalación."))?
+        .map_err(|_| {
+            tr(
+                "Could not find the Mexasafe service program.",
+                "No se encontró el servicio de Mexasafe. Repara la instalación.",
+            )
+        })?
         .with_file_name("vault-service.exe");
     let vault_id = format!("{:032x}", u128::from_be_bytes(vault.0));
     let receipt = format!("{:032x}\n{checkpoint}", u128::from_be_bytes(run));
@@ -663,8 +820,10 @@ pub(super) fn copy_run(
             && fs::File::create_new(Path::new(folder).join(format!("{name}.sha256")))
                 .and_then(|mut file| writeln!(file, "{checkpoint}"))
                 .is_ok();
-        if copied && copy_digest(vault, Path::new(folder), &name).as_deref() == Some(&checkpoint)
-            && record(vault, kind, &format!("{receipt}\n{folder}\n{name}")).is_ok() {
+        if copied
+            && copy_digest(vault, Path::new(folder), &name).as_deref() == Some(&checkpoint)
+            && record(vault, kind, &format!("{receipt}\n{folder}\n{name}")).is_ok()
+        {
             prune(vault, Path::new(folder), &name);
             outcomes.push(Outcome::Copied(folder.to_owned()));
         } else {
@@ -685,17 +844,26 @@ pub(super) fn summary(outcomes: &[Outcome]) -> String {
         return tr("Saved on this PC only. Choose Backup options, then Choose backup folders to add a sync folder or USB drive.", "Solo se guardó en este equipo. Elige carpetas de respaldo para agregar una carpeta sincronizada o unidad USB.").into();
     }
     let mut text = if copies_complete(outcomes) {
-        String::from(tr("Backup saved on this PC and copied to all selected folders.", "Respaldo guardado en este equipo y en todas las carpetas seleccionadas."))
+        String::from(tr(
+            "Backup saved on this PC and copied to all selected folders.",
+            "Respaldo guardado en este equipo y en todas las carpetas seleccionadas.",
+        ))
     } else {
-        String::from(
-            tr("Backup saved on this PC. Some copies still need attention. Reconnect the drive or check the folder, then choose Back up now.", "Respaldo guardado en este equipo. Algunas copias fallaron. Vuelve a conectar la unidad o revisa la carpeta y elige Respaldar ahora."),
-        )
+        String::from(tr(
+            "Backup saved on this PC. Some copies still need attention. Reconnect the drive or check the folder, then choose Back up now.",
+            "Respaldo guardado en este equipo. Algunas copias fallaron. Vuelve a conectar la unidad o revisa la carpeta y elige Respaldar ahora.",
+        ))
     };
     for outcome in outcomes {
         text.push_str(&match outcome {
             Outcome::Copied(folder) => format!("\n{} {folder}", tr("Copied to", "Copia en")),
-            Outcome::Skipped(folder) => format!("\n{} {folder}", tr("Unavailable destination", "Destino no disponible")),
-            Outcome::Failed(folder) => format!("\n{} {folder}", tr("Copy failed for", "Error al copiar en")),
+            Outcome::Skipped(folder) => format!(
+                "\n{} {folder}",
+                tr("Unavailable destination", "Destino no disponible")
+            ),
+            Outcome::Failed(folder) => {
+                format!("\n{} {folder}", tr("Copy failed for", "Error al copiar en"))
+            }
         });
     }
     text
@@ -728,12 +896,18 @@ mod tests {
             bytes[..8].copy_from_slice(b"MXVBK\0\x03\0");
             bytes[8..24].copy_from_slice(&owner.0);
             fs::write(folder.join("vault.manifest"), &bytes).unwrap();
-            fs::write(folder.with_extension("sha256"), format!("{}\n", manifest_digest(&bytes))).unwrap();
+            fs::write(
+                folder.with_extension("sha256"),
+                format!("{}\n", manifest_digest(&bytes)),
+            )
+            .unwrap();
             name
         };
         let independent = make(1, other);
         let first = make(2, vault);
-        for day in 3..=11 { make(day, vault); }
+        for day in 3..=11 {
+            make(day, vault);
+        }
         let latest = make(12, vault);
         prune(vault, &path, &latest);
         assert!(!path.join(first).exists());
@@ -745,7 +919,9 @@ mod tests {
         assert!(remove_sealed_copy(vault, &path, &latest).is_none());
         assert!(unexpected.exists());
         fs::remove_file(unexpected).unwrap();
-        let db = path.join(&latest).join(format!("collection-{:032x}-{:032x}/vault.db", 1, 2));
+        let db = path
+            .join(&latest)
+            .join(format!("collection-{:032x}-{:032x}/vault.db", 1, 2));
         fs::write(&db, b"x").unwrap();
         assert!(copy_digest(vault, &path, &latest).is_none());
         fs::write(&db, b"data").unwrap();

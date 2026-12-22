@@ -64,8 +64,7 @@ impl ProtectedMount {
     }
 
     pub(crate) fn hosted_source(&self) -> Result<MountedShare, DocumentError> {
-        let mut mounted = super::lock_briefly(&self._state)
-            .ok_or(DocumentError::SaveBusy)?;
+        let mut mounted = super::lock_briefly(&self._state).ok_or(DocumentError::SaveBusy)?;
         let authority = mounted.authority.clone();
         let execution = mounted.execution;
         let (target, store) = mounted.folder.mounted_store();

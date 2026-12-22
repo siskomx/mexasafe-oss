@@ -1,6 +1,9 @@
 //! Bounded, versioned deployment policy for the installed Windows broker.
 
-#[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+#[cfg(any(
+    test,
+    all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)
+))]
 pub(crate) mod protected_sharing;
 
 use std::{
@@ -1686,7 +1689,16 @@ pub(crate) fn decode(bytes: &[u8], watch_limit: usize) -> Option<Policy> {
                 }
             }
             [
-                "sqlserver-database", vault, resource, collection, generation, connector, label, host, port, name
+                "sqlserver-database",
+                vault,
+                resource,
+                collection,
+                generation,
+                connector,
+                label,
+                host,
+                port,
+                name,
             ] => {
                 let vault = VaultId(id(vault)?);
                 let resource = ResourceId(id(resource)?);
@@ -1700,7 +1712,11 @@ pub(crate) fn decode(bytes: &[u8], watch_limit: usize) -> Option<Policy> {
                 }
                 let server = sql_server::ConfiguredServer {
                     database: ConfiguredDatabase {
-                        collection: CollectionIdentity { vault, collection, key_id: id(generation)? },
+                        collection: CollectionIdentity {
+                            vault,
+                            collection,
+                            key_id: id(generation)?,
+                        },
                         connector,
                         label: display_label(label)?,
                     },
@@ -1719,34 +1735,52 @@ pub(crate) fn decode(bytes: &[u8], watch_limit: usize) -> Option<Policy> {
                 }
             }
             ["sqlserver-recovery-control", vault, resource, database] => {
-                let server = vaults.get_mut(&VaultId(id(vault)?))?
-                    .sql_server.get_mut(&ResourceId(id(resource)?))?;
+                let server = vaults
+                    .get_mut(&VaultId(id(vault)?))?
+                    .sql_server
+                    .get_mut(&ResourceId(id(resource)?))?;
                 if !sql_server::valid_identifier(database)
                     || server.name.eq_ignore_ascii_case(database)
-                    || ["master", "msdb", "tempdb", "model"].iter().any(|name| name.eq_ignore_ascii_case(database))
-                    || server.control_database.replace((*database).to_owned()).is_some()
+                    || ["master", "msdb", "tempdb", "model"]
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(database))
+                    || server
+                        .control_database
+                        .replace((*database).to_owned())
+                        .is_some()
                 {
                     return None;
                 }
             }
             ["sqlserver-login", vault, resource, scope, user, directory] => {
-                let server = vaults.get_mut(&VaultId(id(vault)?))?
-                    .sql_server.get_mut(&ResourceId(id(resource)?))?;
+                let server = vaults
+                    .get_mut(&VaultId(id(vault)?))?
+                    .sql_server
+                    .get_mut(&ResourceId(id(resource)?))?;
                 let scope = sql_server::LoginScope::parse(scope)?;
                 if !sql_server::valid_identifier(user)
-                    || server.logins.insert(scope, sql_server::ConfiguredLogin {
-                        user: (*user).to_owned(),
-                        directory: local_path(directory)?,
-                        import_source: None,
-                    }).is_some()
+                    || server
+                        .logins
+                        .insert(
+                            scope,
+                            sql_server::ConfiguredLogin {
+                                user: (*user).to_owned(),
+                                directory: local_path(directory)?,
+                                import_source: None,
+                            },
+                        )
+                        .is_some()
                 {
                     return None;
                 }
             }
             ["sqlserver-secret-import", vault, resource, scope, source] => {
-                let login = vaults.get_mut(&VaultId(id(vault)?))?
-                    .sql_server.get_mut(&ResourceId(id(resource)?))?
-                    .logins.get_mut(&sql_server::LoginScope::parse(scope)?)?;
+                let login = vaults
+                    .get_mut(&VaultId(id(vault)?))?
+                    .sql_server
+                    .get_mut(&ResourceId(id(resource)?))?
+                    .logins
+                    .get_mut(&sql_server::LoginScope::parse(scope)?)?;
                 if login.import_source.replace(local_path(source)?).is_some() {
                     return None;
                 }
@@ -3329,9 +3363,15 @@ fn database_policy_is_consistent(
             }
         }
         for server in vault.sql_server.values() {
-            if vault.collections.contains_key(&server.database.collection.collection)
+            if vault
+                .collections
+                .contains_key(&server.database.collection.collection)
                 || server.logins.is_empty()
-                || !sql_servers.insert((&server.host, server.port, server.name.to_ascii_lowercase()))
+                || !sql_servers.insert((
+                    &server.host,
+                    server.port,
+                    server.name.to_ascii_lowercase(),
+                ))
             {
                 return Some(false);
             }
@@ -3751,7 +3791,11 @@ mod tests {
         );
         let key = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
         let pin = key.verifying_key().to_sec1_point(true);
-        let pin: String = pin.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+        let pin: String = pin
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let profile = "fd".repeat(16);
         let overlay = format!(
             "MexasafeProtectedSharing\t1\n\
@@ -3778,16 +3822,25 @@ mod tests {
         assert_eq!(merged.grants.len(), policy.grants.len() + 3);
         assert!(policy.shared_protected_sources.is_empty());
         assert_eq!(merged.enrollments, policy.enrollments);
-        assert_eq!(merged.protected_folder_mounts, policy.protected_folder_mounts);
+        assert_eq!(
+            merged.protected_folder_mounts,
+            policy.protected_folder_mounts
+        );
 
-        let removed = local.lines().filter(|line| !line.starts_with("protected-folder-mount\t"))
-            .collect::<Vec<_>>().join("\n");
+        let removed = local
+            .lines()
+            .filter(|line| !line.starts_with("protected-folder-mount\t"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let effective = decode(removed.as_bytes(), 4).unwrap();
         assert!(merge(&removed, &effective, overlay.as_bytes(), 4).is_err());
         assert!(effective.shared_protected_sources.is_empty());
 
         let wrong_owner = overlay.replace(USER, &"21".repeat(16));
-        assert_eq!(merge(&local, &policy, wrong_owner.as_bytes(), 4).err(), Some(Rejection::Scope));
+        assert_eq!(
+            merge(&local, &policy, wrong_owner.as_bytes(), 4).err(),
+            Some(Rejection::Scope)
+        );
         let collision = overlay.replace(&"24".repeat(16), RESOURCE);
         assert!(merge(&local, &policy, collision.as_bytes(), 4).is_err());
 
@@ -3811,8 +3864,14 @@ mod tests {
 
         let (local, overlay) = protected_sharing_value_example();
         let policy = decode(local.as_bytes(), 4).unwrap();
-        assert_eq!(merge(&local, &policy, &[0xff], 4).err(), Some(Rejection::Record));
-        assert_eq!(merge(&local, &policy, &vec![b' '; MAX_BYTES + 1], 4).err(), Some(Rejection::Record));
+        assert_eq!(
+            merge(&local, &policy, &[0xff], 4).err(),
+            Some(Rejection::Record)
+        );
+        assert_eq!(
+            merge(&local, &policy, &vec![b' '; MAX_BYTES + 1], 4).err(),
+            Some(Rejection::Record)
+        );
         for invalid in [
             overlay.replace("\t1\n", "\t2\n"),
             overlay.replace("\tmanage-sharing", "\tmanage-policy"),
@@ -4314,7 +4373,10 @@ mod tests {
             format!("{row}\n{row}"),
             row.replace(VAULT, USER),
             row.replace("dc.example.invalid", "192.0.2.1"),
-            row.replace("dc.example.invalid", "dc.example.invalid other.example.invalid"),
+            row.replace(
+                "dc.example.invalid",
+                "dc.example.invalid other.example.invalid",
+            ),
             row.replace("1-2-3", "1-2-3-512"),
         ] {
             assert!(decode(format!("{baseline}\n{invalid}").as_bytes(), 4).is_none());
@@ -4479,9 +4541,12 @@ mod tests {
              sqlserver-database\t{VAULT}\t{RESOURCE}\t{collection}\t{generation}\t{connector}\tReport\tSQL.Example.invalid\t1433\ttenant_reports\n\
              sqlserver-login\t{VAULT}\t{RESOURCE}\tread\tVaultReader\tD:\\Secrets\\reader"
         );
-        let create = format!("sqlserver-login\t{VAULT}\t{RESOURCE}\tcreate\tVaultCreator\tD:\\Secrets\\creator");
+        let create = format!(
+            "sqlserver-login\t{VAULT}\t{RESOURCE}\tcreate\tVaultCreator\tD:\\Secrets\\creator"
+        );
         let grant = format!("grant\t{USER}\t{VAULT}\t{RESOURCE}\tdatabase-create");
-        let recovery = format!("recovery-recipient\t{VAULT}\t{USER}\t{USER}\t{connector}\t{generation}");
+        let recovery =
+            format!("recovery-recipient\t{VAULT}\t{USER}\t{USER}\t{connector}\t{generation}");
         let setup = format!("sqlserver-setup\t{USER}\t{VAULT}\t{RESOURCE}");
         let configured = format!("{binding}\n{create}\n{grant}\n{recovery}\n{setup}");
         let policy = decode(configured.as_bytes(), 4).unwrap();
@@ -4492,17 +4557,37 @@ mod tests {
         assert!(server.login(Access::Create).is_some());
         assert!(server.login(Access::Update).is_none());
         assert!(server.login(Access::Write).is_none());
-        assert_eq!(paths.sql_server_setups[&[16; 16]].destination, server.destination_binding());
-        let backup = format!("sqlserver-login\t{VAULT}\t{RESOURCE}\tbackup\tBackupLogin\tD:\\Secrets\\backup");
+        assert_eq!(
+            paths.sql_server_setups[&[16; 16]].destination,
+            server.destination_binding()
+        );
+        let backup = format!(
+            "sqlserver-login\t{VAULT}\t{RESOURCE}\tbackup\tBackupLogin\tD:\\Secrets\\backup"
+        );
         let backup_grant = format!("grant\t{USER}\t{VAULT}\t{RESOURCE}\tdatabase-backup");
-        assert!(decode(format!("{configured}\n{backup}\n{backup_grant}").as_bytes(), 4).is_none());
+        assert!(
+            decode(
+                format!("{configured}\n{backup}\n{backup_grant}").as_bytes(),
+                4
+            )
+            .is_none()
+        );
         let control = format!("sqlserver-recovery-control\t{VAULT}\t{RESOURCE}\tcontrol_db");
-        assert!(decode(format!("{configured}\n{backup}\n{backup_grant}\n{control}").as_bytes(), 4).is_some());
+        assert!(
+            decode(
+                format!("{configured}\n{backup}\n{backup_grant}\n{control}").as_bytes(),
+                4
+            )
+            .is_some()
+        );
         for invalid in [
             format!("{binding}\n{grant}"),
             configured.replace("VaultCreator", "vaultreader"),
             configured.replace("database-create", "database-write"),
-            configured.replace("SQL.Example.invalid", "sql.example.invalid;Encrypt=Optional"),
+            configured.replace(
+                "SQL.Example.invalid",
+                "sql.example.invalid;Encrypt=Optional",
+            ),
         ] {
             assert!(decode(invalid.as_bytes(), 4).is_none());
         }
@@ -7025,7 +7110,8 @@ mod tests {
         assert_eq!(promoted.protected_folder_mounts.len(), 2);
         for (collection, store) in &paths.collections {
             let scope = paths.first_imports[collection].collection;
-            let directory = crate::auth::ledger::vault_backup::collection_path(&restored.root, scope);
+            let directory =
+                crate::auth::ledger::vault_backup::collection_path(&restored.root, scope);
             assert_eq!(*store, directory.join("vault.db"));
         }
     }

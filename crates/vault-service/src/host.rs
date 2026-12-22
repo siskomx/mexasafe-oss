@@ -78,9 +78,9 @@ pub(crate) fn record_sql_fixture_stage(session: vault_protocol::SessionId, stage
 }
 
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(crate) use audit_events::publish_workspace_activity;
-#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) use audit_events::publish_protected_storage;
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(crate) use audit_events::publish_workspace_activity;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) use audit_events::publish_workspace_delivery_diagnostics;
 pub(crate) use audit_events::{
@@ -142,7 +142,11 @@ enum Maintenance {
     Collection(CollectionIdentity),
     ApplyCollectionQuotas(CollectionIdentity),
     PostgresLogin(VaultId, ResourceId, LoginScope),
-    SqlServerLogin(VaultId, ResourceId, crate::databases::sql_server::LoginScope),
+    SqlServerLogin(
+        VaultId,
+        ResourceId,
+        crate::databases::sql_server::LoginScope,
+    ),
     Backup(VaultId),
     VerifyBackup(VaultId),
     VerifyRestoredPolicy(VaultId, [u8; 32]),
@@ -388,8 +392,10 @@ unsafe fn startup_maintenance(argc: u32, argv: *mut PWSTR) -> io::Result<Option<
         (5, "seal-sqlserver-login") => {
             // SAFETY: this command supplies an exact resource ID and a bounded scope selector.
             let resource = ResourceId(unsafe { startup_id(*argv.add(3)) }.ok_or_else(invalid)?);
-            let selector = unsafe { bounded_argument(*argv.add(4), "restore".len()) }.ok_or_else(invalid)?;
-            let scope = crate::databases::sql_server::LoginScope::parse(&selector).ok_or_else(invalid)?;
+            let selector =
+                unsafe { bounded_argument(*argv.add(4), "restore".len()) }.ok_or_else(invalid)?;
+            let scope =
+                crate::databases::sql_server::LoginScope::parse(&selector).ok_or_else(invalid)?;
             Ok(Some(Maintenance::SqlServerLogin(vault, resource, scope)))
         }
         (5, "provision-collection" | "apply-collection-quotas") => {
@@ -547,9 +553,9 @@ fn serve(control: &Control, status: &Status, maintenance: Option<Maintenance>) -
             Maintenance::ImportRestore(vault) => {
                 run_vault_maintenance(status, move || installed::import_restore(vault))
             }
-            Maintenance::DiscardRestoreMaterial(vault) => run_vault_maintenance(status, move || {
-                installed::discard_restore_material(vault)
-            }),
+            Maintenance::DiscardRestoreMaterial(vault) => {
+                run_vault_maintenance(status, move || installed::discard_restore_material(vault))
+            }
             Maintenance::AuditExport(vault) => {
                 run_vault_maintenance(status, move || installed::export_database_audit(vault))
             }
@@ -1349,7 +1355,9 @@ mod tests {
         assert_eq!(
             parse(&["seal-sqlserver-login", id, key, "delete"]).unwrap(),
             Some(Maintenance::SqlServerLogin(
-                VaultId([5; 16]), ResourceId([7; 16]), crate::databases::sql_server::LoginScope::Delete,
+                VaultId([5; 16]),
+                ResourceId([7; 16]),
+                crate::databases::sql_server::LoginScope::Delete,
             ))
         );
         assert!(parse(&["seal-sqlserver-login", id, key, "write"]).is_err());

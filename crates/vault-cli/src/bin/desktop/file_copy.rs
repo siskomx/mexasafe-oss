@@ -22,7 +22,10 @@ use zeroize::Zeroizing;
 use super::dialogs::{self, IdentifierPrompt, task_button, task_dialog};
 
 fn title() -> *const u16 {
-    localized_wide!("Mexasafe · Add to local vault", "Mexasafe · Agregar a la bóveda local")
+    localized_wide!(
+        "Mexasafe · Add to local vault",
+        "Mexasafe · Agregar a la bóveda local"
+    )
 }
 const IMPORT: i32 = 1350;
 const USE_FILE: i32 = 1351;
@@ -132,20 +135,35 @@ pub(super) fn prepare(
     offers_folder: bool,
 ) -> Result<Option<Selection>, &'static str> {
     let mut actions = vec![
-        task_button(CHOOSE_CREATE, localized_wide!("Create new file", "Crear archivo")),
-        task_button(CHOOSE_COPIES, localized_wide!("Import existing files", "Importar archivos")),
+        task_button(
+            CHOOSE_CREATE,
+            localized_wide!("Create new file", "Crear archivo"),
+        ),
+        task_button(
+            CHOOSE_COPIES,
+            localized_wide!("Import existing files", "Importar archivos"),
+        ),
     ];
     if offers_folder {
-        actions.push(task_button(CHOOSE_FOLDER, localized_wide!("Import an existing folder", "Importar una carpeta")));
+        actions.push(task_button(
+            CHOOSE_FOLDER,
+            localized_wide!("Import an existing folder", "Importar una carpeta"),
+        ));
     }
     let action = task_dialog(
         window,
         title(),
         localized_wide!("Add to local vault", "Agregar a la bóveda local"),
         if offers_folder {
-            tr("Add files or a folder to Mexasafe. Originals stay in place.", "Agrega archivos o una carpeta a Mexasafe. Los originales se mantendrán en su lugar.")
+            tr(
+                "Add files or a folder to Mexasafe. Originals stay in place.",
+                "Agrega archivos o una carpeta a Mexasafe. Los originales se mantendrán en su lugar.",
+            )
         } else {
-            tr("Add files to the selected vault folder.", "Agrega archivos a la carpeta seleccionada de la bóveda.")
+            tr(
+                "Add files to the selected vault folder.",
+                "Agrega archivos a la carpeta seleccionada de la bóveda.",
+            )
         },
         &actions,
         false,
@@ -165,15 +183,20 @@ fn prepare_copies(window: HWND) -> Result<Option<Vec<Zeroizing<String>>>, &'stat
     let Some(paths) = dialogs::select_import_copies(window)? else {
         return Ok(None);
     };
-    let mut review = Zeroizing::new(String::from(
-        tr("Source files stay outside vault protection. Each copy requires hardware-key approval.\n", "Los originales quedan fuera de la protección de la bóveda. Autoriza cada copia con la llave de seguridad.\n"),
-    ));
+    let mut review = Zeroizing::new(String::from(tr(
+        "Source files stay outside vault protection. Each copy requires hardware-key approval.\n",
+        "Los originales quedan fuera de la protección de la bóveda. Autoriza cada copia con la llave de seguridad.\n",
+    )));
     for path in &paths {
-        let (_, name) = path
-            .rsplit_once('\\')
-            .ok_or(tr("Choose a file on a local drive.", "Elige un archivo de una unidad local."))?;
+        let (_, name) = path.rsplit_once('\\').ok_or(tr(
+            "Choose a file on a local drive.",
+            "Elige un archivo de una unidad local.",
+        ))?;
         if !valid_windows_file_name(name) {
-            return Err(tr("One of the selected file names is unsupported.", "Uno de los nombres de archivo no es compatible."));
+            return Err(tr(
+                "One of the selected file names is unsupported.",
+                "Uno de los nombres de archivo no es compatible.",
+            ));
         }
         review.push('\n');
         review.push_str(name);
@@ -186,7 +209,10 @@ fn prepare_copies(window: HWND) -> Result<Option<Vec<Zeroizing<String>>>, &'stat
     let selected = task_dialog(
         window,
         title(),
-        localized_wide!("Add to the selected vault folder", "Agregar a la carpeta elegida de la bóveda"),
+        localized_wide!(
+            "Add to the selected vault folder",
+            "Agregar a la carpeta elegida de la bóveda"
+        ),
         &review,
         &[task_button(IMPORT, button)],
         false,
@@ -342,7 +368,10 @@ pub(super) fn check(
         Ok(Ok(State::FolderCommitted(count))) => receipt.origin = Origin::Folder(Some(count)),
         Ok(Ok(state)) => receipt.stopped = Some(Stop::Result(ticket, state)),
         Ok(Err(Refusal::Denied)) => {
-            return Err(tr("This import receipt is unavailable for the current sign-in.", "El comprobante de importación no está disponible en esta sesión de Windows."));
+            return Err(tr(
+                "This import receipt is unavailable for the current sign-in.",
+                "El comprobante de importación no está disponible en esta sesión de Windows.",
+            ));
         }
         _ => receipt.stopped = Some(Stop::Result(ticket, State::Unconfirmed)),
     }
@@ -351,20 +380,26 @@ pub(super) fn check(
 
 pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action, &'static str> {
     let mut message = Zeroizing::new(match receipt.origin {
-        Origin::Create if !receipt.imported.is_empty() => {
-            tr("An empty protected file was created.", "Se creó un archivo protegido vacío.").to_owned()
-        }
+        Origin::Create if !receipt.imported.is_empty() => tr(
+            "An empty protected file was created.",
+            "Se creó un archivo protegido vacío.",
+        )
+        .to_owned(),
         Origin::Copy => localized_format!(
             "{} copied to the vault. Source files remain outside vault protection.",
             "Archivos copiados a la bóveda: {}. Los originales quedan fuera de su protección.",
             receipt.imported.len()
         ),
-        Origin::Receipt if !receipt.imported.is_empty() => {
-            tr("The vault confirmed the protected file.", "La bóveda confirmó el archivo protegido.").to_owned()
-        }
-        Origin::Folder(Some(1)) => {
-            tr("1 file copied to the vault. Original files remain outside vault protection.", "Se copió un archivo a la bóveda. Los originales quedan fuera de su protección.").into()
-        }
+        Origin::Receipt if !receipt.imported.is_empty() => tr(
+            "The vault confirmed the protected file.",
+            "La bóveda confirmó el archivo protegido.",
+        )
+        .to_owned(),
+        Origin::Folder(Some(1)) => tr(
+            "1 file copied to the vault. Original files remain outside vault protection.",
+            "Se copió un archivo a la bóveda. Los originales quedan fuera de su protección.",
+        )
+        .into(),
         Origin::Folder(Some(count)) => localized_format!(
             "{count} files copied to the vault. Original files remain outside vault protection.",
             "Se copiaron {count} archivos a la bóveda. Los originales quedan fuera de su protección."
@@ -374,7 +409,12 @@ pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action,
     if matches!(receipt.origin, Origin::Folder(Some(_)))
         && let Some(source) = &receipt.folder_source
     {
-        let _ = write!(message, "\n\n{}\n{}", tr("Original folder", "Carpeta original"), source.as_str());
+        let _ = write!(
+            message,
+            "\n\n{}\n{}",
+            tr("Original folder", "Carpeta original"),
+            source.as_str()
+        );
     }
     for file in &receipt.imported {
         if let Some(name) = &file.name {
@@ -397,19 +437,24 @@ pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action,
             message,
             "\n\n{} {}",
             receipt.remaining,
-            tr("remaining files were left for a separate import.", "archivos pendientes para otra importación.")
+            tr(
+                "remaining files were left for a separate import.",
+                "archivos pendientes para otra importación."
+            )
         );
     }
     let mut buttons = Vec::new();
     let mut check = None;
     match receipt.stopped {
         None => {}
-        Some(Stop::Refused) => {
-            message.push_str(tr("\n\nThis destination requires permission to add files.", "\n\nNecesitas permiso para agregar archivos en este destino."))
-        }
-        Some(Stop::Unavailable) => {
-            message.push_str(tr("\n\nMexasafe could not start the file request.", "\n\nMexasafe no pudo iniciar la solicitud."))
-        }
+        Some(Stop::Refused) => message.push_str(tr(
+            "\n\nThis destination requires permission to add files.",
+            "\n\nNecesitas permiso para agregar archivos en este destino.",
+        )),
+        Some(Stop::Unavailable) => message.push_str(tr(
+            "\n\nMexasafe could not start the file request.",
+            "\n\nMexasafe no pudo iniciar la solicitud.",
+        )),
         Some(Stop::Result(ticket, state)) => {
             message.push_str(match state {
                 State::Declined => tr("\n\nThe file request was declined or canceled.", "\n\nSe rechazó o canceló la solicitud."),
@@ -433,16 +478,25 @@ pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action,
                 u128::from_be_bytes(ticket.0)
             );
             if matches!(state, State::Pending | State::Unconfirmed) {
-                buttons.push(task_button(CHECK, localized_wide!("Check import status", "Consultar importación")));
+                buttons.push(task_button(
+                    CHECK,
+                    localized_wide!("Check import status", "Consultar importación"),
+                ));
                 check = Some(ticket);
             }
         }
     }
     if !receipt.imported.is_empty() {
-        buttons.push(task_button(USE_FILE, localized_wide!("Select protected file", "Seleccionar archivo protegido")));
+        buttons.push(task_button(
+            USE_FILE,
+            localized_wide!("Select protected file", "Seleccionar archivo protegido"),
+        ));
     }
     let heading = if receipt.stopped.is_some() {
-        localized_wide!("Review file import results", "Revisar resultados de importación")
+        localized_wide!(
+            "Review file import results",
+            "Revisar resultados de importación"
+        )
     } else if matches!(receipt.origin, Origin::Folder(Some(_))) {
         localized_wide!("Folder added to Mexasafe", "Carpeta agregada a Mexasafe")
     } else {
@@ -460,10 +514,10 @@ pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action,
                     .map(|file| {
                         format!(
                             "{} · {:032x}",
-                            file.name
-                                .as_ref()
-                                .map_or(tr("Protected file", "Archivo protegido").to_owned(), |name| name
-                                    .replace('&', "&&")),
+                            file.name.as_ref().map_or(
+                                tr("Protected file", "Archivo protegido").to_owned(),
+                                |name| name.replace('&', "&&")
+                            ),
                             u128::from_be_bytes(file.resource.0),
                         )
                     })
@@ -482,9 +536,17 @@ pub(super) fn show_result(window: HWND, receipt: BatchReceipt) -> Result<Action,
 
 fn request_id() -> Result<RequestId, &'static str> {
     let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|_| tr("Could not prepare an import receipt.", "No se pudo preparar el comprobante de importación."))?;
+    getrandom::fill(&mut bytes).map_err(|_| {
+        tr(
+            "Could not prepare an import receipt.",
+            "No se pudo preparar el comprobante de importación.",
+        )
+    })?;
     if bytes == [0; 16] {
-        return Err(tr("Could not prepare an import receipt.", "No se pudo preparar el comprobante de importación."));
+        return Err(tr(
+            "Could not prepare an import receipt.",
+            "No se pudo preparar el comprobante de importación.",
+        ));
     }
     Ok(RequestId(bytes))
 }

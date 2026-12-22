@@ -127,7 +127,8 @@ impl Recovery<'_> {
         let execution = caller.execution();
         // The service account cannot necessarily query the owner's WTS session.
         // Retain the authenticated caller for the initial and subsequent checks.
-        let interactive = InteractiveSession::observe_operator(caller).map_err(Error::Interactive)?;
+        let interactive =
+            InteractiveSession::observe_operator(caller).map_err(Error::Interactive)?;
         #[cfg(test)]
         let fixture = crate::host::installed::replacement_fixture();
         #[cfg(test)]
@@ -166,7 +167,13 @@ impl Recovery<'_> {
                     .copied()
                     .map(RecoverySource::Postgres),
             )
-            .chain(sources.sql_servers.iter().copied().map(RecoverySource::SqlServer))
+            .chain(
+                sources
+                    .sql_servers
+                    .iter()
+                    .copied()
+                    .map(RecoverySource::SqlServer),
+            )
             .collect();
         let scope = Replacement {
             lost: attempt.lost(),
@@ -212,7 +219,9 @@ impl Recovery<'_> {
             if !current() || Instant::now() >= deadline {
                 return Ok(Outcome::Declined);
             }
-            sources.ledger.replace_authorized(authority, attempt, execution, scope, &package, proof)
+            sources
+                .ledger
+                .replace_authorized(authority, attempt, execution, scope, &package, proof)
                 .map_err(|error| Error::AfterLock(ReplacementError::Ledger(error)))?;
             *device = replacement;
             return Ok(Outcome::Replaced);

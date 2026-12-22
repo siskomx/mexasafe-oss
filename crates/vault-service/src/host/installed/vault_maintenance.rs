@@ -39,8 +39,7 @@ use crate::{
     managed_audit,
     windows_security::{
         PinnedServiceDirectory, caller_available_disk_bytes, create_service_directory,
-        mark_for_deletion,
-        open_service_directory, pin_service_directory,
+        mark_for_deletion, open_service_directory, pin_service_directory,
     },
 };
 
@@ -176,7 +175,10 @@ pub(in crate::host) fn backup_vault_for_operator(
     let policy = super::startup_policy()?;
     let paths = policy.vaults.get(&vault).ok_or_else(untrusted)?;
     if !policy.enrollment_grants.contains(&(actor, vault))
-        || !paths.first_imports.values().any(|folder| folder.operator == actor)
+        || !paths
+            .first_imports
+            .values()
+            .any(|folder| folder.operator == actor)
         || !paths.postgres.is_empty()
         || !paths.databases.is_empty()
     {
@@ -188,7 +190,11 @@ pub(in crate::host) fn backup_vault_for_operator(
     for &(vault_id, id) in policy.protected_folder_mounts.keys() {
         if vault_id == vault {
             let folder = paths.first_imports.get(&id).ok_or_else(untrusted)?;
-            if ledger.protected_release(folder.collection).map_err(|_| untrusted())?.is_some() {
+            if ledger
+                .protected_release(folder.collection)
+                .map_err(|_| untrusted())?
+                .is_some()
+            {
                 return Err(io::ErrorKind::ResourceBusy.into());
             }
         }
@@ -705,7 +711,11 @@ mod tests {
             assert!(archive.join("vault.manifest").is_file());
             assert_eq!(fs::read(&receipt).unwrap(), checkpoint_bytes(checkpoint));
             let file = fs::File::open(&receipt).unwrap();
-            assert!(reader_acl.matches_explicit_allow_file(file.as_handle()).unwrap());
+            assert!(
+                reader_acl
+                    .matches_explicit_allow_file(file.as_handle())
+                    .unwrap()
+            );
             drop(file);
             assert!(publication.require_new_outputs(nonce).is_err());
             runs.push(nonce);

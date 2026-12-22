@@ -190,8 +190,12 @@ pub fn encode_offer(offer: &Offer<'_>, output: &mut [u8]) -> Result<usize, Error
             }
             (APPROVE_COLLECTION_SAVE, collection, base)
         }
-        Action::CopyCollection { collection, current, retained } |
-        Action::RestoreCollection {
+        Action::CopyCollection {
+            collection,
+            current,
+            retained,
+        }
+        | Action::RestoreCollection {
             collection,
             current,
             retained,
@@ -199,7 +203,11 @@ pub fn encode_offer(offer: &Offer<'_>, output: &mut [u8]) -> Result<usize, Error
             let mut revisions = [0; 16];
             revisions[..8].copy_from_slice(&current.to_le_bytes());
             revisions[8..].copy_from_slice(&retained.to_le_bytes());
-            let command = if matches!(scope.action, Action::CopyCollection { .. }) { COPY_COLLECTION } else { RESTORE_COLLECTION };
+            let command = if matches!(scope.action, Action::CopyCollection { .. }) {
+                COPY_COLLECTION
+            } else {
+                RESTORE_COLLECTION
+            };
             (command, collection, revisions)
         }
         Action::ApproveProtectedPrograms { digest, convert } => (
@@ -229,14 +237,24 @@ pub fn encode_offer(offer: &Offer<'_>, output: &mut [u8]) -> Result<usize, Error
                 ProtectedPolicyChange::RemoveProgram => REMOVE_ALLOWED_PROGRAM,
             };
             let (first, last) = digest.split_at(16);
-            (tag, first.try_into().expect("first digest half"), last.try_into().expect("second digest half"))
+            (
+                tag,
+                first.try_into().expect("first digest half"),
+                last.try_into().expect("second digest half"),
+            )
         }
-        Action::StopProtectingFolder { digest, files, bytes } => {
+        Action::StopProtectingFolder {
+            digest,
+            files,
+            bytes,
+        } => {
             extra[..8].copy_from_slice(&files.to_le_bytes());
             extra[8..16].copy_from_slice(&bytes.to_le_bytes());
-            (STOP_PROTECTING_FOLDER,
+            (
+                STOP_PROTECTING_FOLDER,
                 digest[..16].try_into().expect("first digest half"),
-                digest[16..].try_into().expect("second digest half"))
+                digest[16..].try_into().expect("second digest half"),
+            )
         }
     };
     let extra = match tag {
@@ -367,7 +385,10 @@ pub fn decode_offer(bytes: &[u8]) -> Result<Offer<'_>, Error> {
                 retained: u64::from_le_bytes(*take(&mut revisions)?),
             }
         }
-        ADD_PROTECTED_FOLDER | REMOVE_PROTECTED_FOLDER | ADD_ALLOWED_PROGRAM | REMOVE_ALLOWED_PROGRAM => {
+        ADD_PROTECTED_FOLDER
+        | REMOVE_PROTECTED_FOLDER
+        | ADD_ALLOWED_PROGRAM
+        | REMOVE_ALLOWED_PROGRAM => {
             let change = match tag {
                 ADD_PROTECTED_FOLDER => ProtectedPolicyChange::AddFolder,
                 REMOVE_PROTECTED_FOLDER => ProtectedPolicyChange::RemoveFolder,
@@ -471,8 +492,12 @@ fn check_scope(scope: Scope<'_>) -> Result<(), Error> {
                 && summary.signature_changes <= summary.rewritten
                 && summary.newly_encrypted <= summary.rewritten
         }
-        Action::CopyCollection { collection, current, retained } |
-        Action::RestoreCollection {
+        Action::CopyCollection {
+            collection,
+            current,
+            retained,
+        }
+        | Action::RestoreCollection {
             collection,
             current,
             retained,
@@ -502,13 +527,21 @@ fn check_scope(scope: Scope<'_>) -> Result<(), Error> {
                     ProtectedPolicyChange::AddFolder | ProtectedPolicyChange::RemoveFolder => true,
                     ProtectedPolicyChange::AddProgram | ProtectedPolicyChange::RemoveProgram => {
                         scope.document_label.len() == 64
-                            && scope.document_label.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                            && scope
+                                .document_label
+                                .bytes()
+                                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
                             && scope.document_label.bytes().any(|byte| byte != b'0')
                     }
                 }
         }
-        Action::StopProtectingFolder { digest, files, bytes } => {
-            digest != [0; 32] && (files != 0 || bytes == 0)
+        Action::StopProtectingFolder {
+            digest,
+            files,
+            bytes,
+        } => {
+            digest != [0; 32]
+                && (files != 0 || bytes == 0)
                 && valid_source_path(scope.application_label)
         }
     };

@@ -90,7 +90,13 @@ impl<'a> EditRequest<'a> {
             }
             EditAction::Start(Edit::AddProgram { path, signer })
             | EditAction::Start(Edit::RemoveProgram { path, signer }) => {
-                frame.push(if matches!(self.action, EditAction::Start(Edit::AddProgram { .. })) { 3 } else { 4 });
+                frame.push(
+                    if matches!(self.action, EditAction::Start(Edit::AddProgram { .. })) {
+                        3
+                    } else {
+                        4
+                    },
+                );
                 frame.extend_from_slice(&signer);
                 frame.extend_from_slice(path.as_bytes());
             }
@@ -119,13 +125,18 @@ impl<'a> EditRequest<'a> {
             EDIT => {
                 let (&kind, fields) = body.split_first().ok_or(invalid)?;
                 EditAction::Start(match kind {
-                    1 => Edit::AddFolder { path: path(fields)? },
+                    1 => Edit::AddFolder {
+                        path: path(fields)?,
+                    },
                     2 => {
                         let (collection, rest) = fields.split_first_chunk::<16>().ok_or(invalid)?;
                         if *collection == [0; 16] {
                             return Err(invalid);
                         }
-                        Edit::RemoveFolder { path: path(rest)?, collection: *collection }
+                        Edit::RemoveFolder {
+                            path: path(rest)?,
+                            collection: *collection,
+                        }
                     }
                     3 | 4 => {
                         let (signer, rest) = fields.split_first_chunk::<32>().ok_or(invalid)?;
@@ -134,9 +145,15 @@ impl<'a> EditRequest<'a> {
                         }
                         let path = path(rest)?;
                         if kind == 3 {
-                            Edit::AddProgram { path, signer: *signer }
+                            Edit::AddProgram {
+                                path,
+                                signer: *signer,
+                            }
                         } else {
-                            Edit::RemoveProgram { path, signer: *signer }
+                            Edit::RemoveProgram {
+                                path,
+                                signer: *signer,
+                            }
                         }
                     }
                     _ => return Err(wire::DecodeError::UnknownTag),
@@ -151,7 +168,13 @@ impl<'a> EditRequest<'a> {
             }
             _ => return Err(wire::DecodeError::UnknownTag),
         };
-        Ok((id, Self { vault: VaultId(*vault), action }))
+        Ok((
+            id,
+            Self {
+                vault: VaultId(*vault),
+                action,
+            },
+        ))
     }
 }
 
@@ -216,7 +239,10 @@ pub fn encode_reply(id: RequestId, result: Result<Option<Row>, Refusal>) -> [u8;
     frame
 }
 
-pub fn decode_reply(id: RequestId, frame: &[u8]) -> Result<Result<Option<Row>, Refusal>, wire::DecodeError> {
+pub fn decode_reply(
+    id: RequestId,
+    frame: &[u8],
+) -> Result<Result<Option<Row>, Refusal>, wire::DecodeError> {
     let invalid = wire::DecodeError::InvalidLength;
     let (actual, tag, data) = wire::split_header(frame)?;
     if frame.len() != REPLY_BYTES || actual != id || id.0 == [0; 16] {
@@ -249,20 +275,28 @@ pub fn decode_reply(id: RequestId, frame: &[u8]) -> Result<Result<Option<Row>, R
     let (scope, data) = data.split_first_chunk::<32>().ok_or(invalid)?;
     let (length, text) = data.split_first_chunk::<2>().ok_or(invalid)?;
     let length = u16::from_le_bytes(*length);
-    let (path, padding) = text.split_at_checked(usize::from(length & 0x7fff)).ok_or(invalid)?;
+    let (path, padding) = text
+        .split_at_checked(usize::from(length & 0x7fff))
+        .ok_or(invalid)?;
     let path = std::str::from_utf8(path).map_err(|_| invalid)?;
     if *scope == [0; 32] || padding.iter().any(|&byte| byte != 0) || !valid_path(path) {
         return Err(invalid);
     }
     let path = path.to_owned();
     if length & 0x8000 != 0 {
-        return Ok(Ok(Some(Row::Program { path, signer: *scope })));
+        return Ok(Ok(Some(Row::Program {
+            path,
+            signer: *scope,
+        })));
     }
     let (collection, reserved) = scope.split_first_chunk::<16>().ok_or(invalid)?;
     if *collection == [0; 16] || reserved != [0; 16] {
         return Err(invalid);
     }
-    Ok(Ok(Some(Row::Folder { collection: *collection, path })))
+    Ok(Ok(Some(Row::Folder {
+        collection: *collection,
+        path,
+    })))
 }
 
 fn valid_path(path: &str) -> bool {
@@ -272,9 +306,16 @@ fn valid_path(path: &str) -> bool {
 #[test]
 fn configured_business_features_are_scoped_to_the_request() {
     let id = RequestId([1; 16]);
-    let features = Features { sql_server: true, audit: true, ..Features::default() };
+    let features = Features {
+        sql_server: true,
+        audit: true,
+        ..Features::default()
+    };
     let mut bytes = encode_reply(id, Ok(Some(Row::Features(features))));
-    assert_eq!(decode_reply(id, &bytes).unwrap().unwrap(), Some(Row::Features(features)));
+    assert_eq!(
+        decode_reply(id, &bytes).unwrap().unwrap(),
+        Some(Row::Features(features))
+    );
     assert!(decode_reply(RequestId([2; 16]), &bytes).is_err());
     bytes[wire::HEADER] |= 128;
     assert!(decode_reply(id, &bytes).is_err());

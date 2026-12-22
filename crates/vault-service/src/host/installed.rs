@@ -5,22 +5,20 @@ mod office_fixture;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(super) mod protected_policy;
 mod vault_maintenance;
-#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(super) use vault_maintenance::backup_vault_for_operator;
 #[cfg(test)]
 pub(super) use office_fixture::{
     desktop_trace_fixture_root, exchange_fixture_host_assertion, folder_first_fixture_root,
     load_office_fixture, media_renewal_fixture_enabled, media_save_fixture_enabled,
     milestone_3_attestation, milestone_3_authenticator, milestone_3_capture_hold,
-    permits_media_fixture_approval,
-    poll_office_fixture_control, report_office_fixture_failure, report_office_fixture_saves,
-    replacement_fixture, setup_layout_fixture_enabled,
+    permits_media_fixture_approval, poll_office_fixture_control, replacement_fixture,
+    report_office_fixture_failure, report_office_fixture_saves, setup_layout_fixture_enabled,
 };
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(super) use vault_maintenance::backup_vault_for_operator;
 pub(super) use vault_maintenance::{
     backup_vault, complete_database_audit, discard_restore_material, export_database_audit,
-    import_restore, restore_vault,
-    retire_change_receipt, retire_export_receipt, revoke_credential, seal_audit_login,
-    verify_vault_backup,
+    import_restore, restore_vault, retire_change_receipt, retire_export_receipt, revoke_credential,
+    seal_audit_login, verify_vault_backup,
 };
 
 use std::{
@@ -132,7 +130,11 @@ pub(super) fn load() -> io::Result<Configuration> {
 
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(super) fn reload() -> io::Result<Configuration> {
-    assemble(startup_policy()?, #[cfg(test)] None)
+    assemble(
+        startup_policy()?,
+        #[cfg(test)]
+        None,
+    )
 }
 
 const APPROVAL_IMAGE: &str = "vault-approval.exe";
@@ -216,7 +218,9 @@ fn with_protected_sharing(key: &RegistryKey, rows: &str, local: Policy) -> Polic
 
 /// The configured archive destination, shown to the user before a backup.
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(in crate::host) fn backup_destination(vault: VaultId) -> io::Result<Option<std::path::PathBuf>> {
+pub(in crate::host) fn backup_destination(
+    vault: VaultId,
+) -> io::Result<Option<std::path::PathBuf>> {
     let mut policy = backup_policy(vault)?;
     Ok(policy
         .vaults
@@ -247,7 +251,15 @@ fn backup_policy(vault: VaultId) -> io::Result<Policy> {
         let name = fields.next().unwrap_or_default();
         let configured_vault = fields.next().and_then(installed_policy::hex_bytes::<16>);
         if configured_vault == Some(vault.0)
-            && matches!(name, "vault-backup" | "vault-backup-root" | "vault-backup-seal" | "backup-collection-key" | "vault-backup-pull-reader" | "vault-replicate-collection")
+            && matches!(
+                name,
+                "vault-backup"
+                    | "vault-backup-root"
+                    | "vault-backup-seal"
+                    | "backup-collection-key"
+                    | "vault-backup-pull-reader"
+                    | "vault-replicate-collection"
+            )
         {
             continue;
         }
@@ -255,8 +267,12 @@ fn backup_policy(vault: VaultId) -> io::Result<Policy> {
         merged.push('\n');
     }
     merged.push_str(rows);
-    let mut supplemental = installed_policy::decode(merged.as_bytes(), SESSION_CAPACITY).ok_or_else(untrusted)?;
-    let replacement = supplemental.vaults.get_mut(&vault).and_then(|paths| paths.backup.take())
+    let mut supplemental =
+        installed_policy::decode(merged.as_bytes(), SESSION_CAPACITY).ok_or_else(untrusted)?;
+    let replacement = supplemental
+        .vaults
+        .get_mut(&vault)
+        .and_then(|paths| paths.backup.take())
         .ok_or_else(untrusted)?;
     policy.vaults.get_mut(&vault).ok_or_else(untrusted)?.backup = Some(replacement);
     Ok(policy)
@@ -1198,7 +1214,10 @@ pub(super) fn seal_sqlserver_login(
     scope: crate::databases::sql_server::LoginScope,
 ) -> io::Result<()> {
     let policy = load_policy()?;
-    let server = policy.vaults.get(&vault).and_then(|paths| paths.sql_server.get(&resource))
+    let server = policy
+        .vaults
+        .get(&vault)
+        .and_then(|paths| paths.sql_server.get(&resource))
         .ok_or_else(untrusted)?;
     crate::databases::sql_server::credentials::import(server, scope)
         .map_err(|_| io::Error::other("SQL Server login could not be sealed"))
@@ -1623,7 +1642,9 @@ fn assemble(
                 .map(|configured| (configured.operator, configured.scope()))
         }))
         .chain(policy.vaults.values().flat_map(|vault| {
-            vault.sql_server_setups.values()
+            vault
+                .sql_server_setups
+                .values()
                 .map(|configured| (configured.operator, configured.scope()))
         }))
         .collect();
@@ -1980,7 +2001,8 @@ fn verify_restored_vault_paths(policy: &Policy, purpose: RestoreValidation) -> i
         let scopes = ledger
             .completed_restore_collections(&restored.root, review, &servers)
             .map_err(|_| untrusted())?;
-        if purpose == RestoreValidation::ReviewCandidate && scopes.len() != paths.collections.len() {
+        if purpose == RestoreValidation::ReviewCandidate && scopes.len() != paths.collections.len()
+        {
             return Err(untrusted());
         }
         let mut seen = BTreeSet::new();
@@ -2001,12 +2023,18 @@ fn verify_restored_vault_paths(policy: &Policy, purpose: RestoreValidation) -> i
             let additions = protected_policy::restored_collection_additions(&ledger)?;
             #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
             let additions: Vec<[[u8; 16]; 3]> = Vec::new();
-            for (collection, path) in paths.collections.iter().filter(|(id, _)| !seen.contains(*id)) {
+            for (collection, path) in paths
+                .collections
+                .iter()
+                .filter(|(id, _)| !seen.contains(*id))
+            {
                 let folder = paths.first_imports.get(collection).ok_or_else(untrusted)?;
-                if !additions.contains(&[*collection, folder.collection.key_id, folder.resource.0]) {
+                if !additions.contains(&[*collection, folder.collection.key_id, folder.resource.0])
+                {
                     return Err(untrusted());
                 }
-                let _directory = pin_service_directory(path.parent().ok_or_else(untrusted)?, &owner)?;
+                let _directory =
+                    pin_service_directory(path.parent().ok_or_else(untrusted)?, &owner)?;
                 drop(Store::open(path, folder.collection).map_err(store_error)?);
             }
         }

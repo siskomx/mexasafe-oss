@@ -29,11 +29,10 @@ use windows_sys::{
     Win32::{
         Foundation::{
             NTSTATUS, STATUS_ACCESS_DENIED, STATUS_DELETE_PENDING, STATUS_DIRECTORY_NOT_EMPTY,
-            STATUS_DISK_FULL,
-            STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER,
-            STATUS_IO_DEVICE_ERROR, STATUS_NOT_A_DIRECTORY, STATUS_NOT_SUPPORTED,
-            STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS,
-            STATUS_TOO_MANY_OPENED_FILES,
+            STATUS_DISK_FULL, STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_HANDLE,
+            STATUS_INVALID_PARAMETER, STATUS_IO_DEVICE_ERROR, STATUS_NOT_A_DIRECTORY,
+            STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND,
+            STATUS_SUCCESS, STATUS_TOO_MANY_OPENED_FILES,
         },
         Storage::FileSystem::{
             FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, WRITE_DAC,
@@ -130,8 +129,8 @@ impl Drop for StopMountHold {
 
 impl MountedStopReview {
     pub(crate) fn hold(&self) -> Result<StopMountHold, DocumentError> {
-        let mut mount = lock_briefly(&self.state)
-            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount =
+            lock_briefly(&self.state).ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         mount.require_stop_idle()?;
         if mount.folder.mounted_store().1.review_stop_tree()? != self.tree {
             return Err(DocumentError::StaleVersion);
@@ -148,7 +147,10 @@ impl MountedStopReview {
         if !Arc::ptr_eq(&hold.0, &self.state) {
             return Err(DocumentError::InvalidLocation);
         }
-        let mut mount = self.state.lock().map_err(|_| DocumentError::InvalidLocation)?;
+        let mut mount = self
+            .state
+            .lock()
+            .map_err(|_| DocumentError::InvalidLocation)?;
         if !mount.stop_hold {
             return Err(DocumentError::InvalidLocation);
         }
@@ -160,10 +162,19 @@ impl MountedFileRestore {
     pub(crate) fn apply_folder(
         &self,
         current: impl Fn() -> bool,
-        publish: impl FnOnce(crate::documents::protected_folder::FolderPublication<'_>) -> Result<Head, DocumentError>,
+        publish: impl FnOnce(
+            crate::documents::protected_folder::FolderPublication<'_>,
+        ) -> Result<Head, DocumentError>,
     ) -> Result<Head, DocumentError> {
-        let mut mount = self.state.lock().map_err(|_| DocumentError::InvalidLocation)?;
-        if !self.review.whole_folder() || mount.stop_hold || !mount.handles.is_empty() || !mount.nodes.is_empty() {
+        let mut mount = self
+            .state
+            .lock()
+            .map_err(|_| DocumentError::InvalidLocation)?;
+        if !self.review.whole_folder()
+            || mount.stop_hold
+            || !mount.handles.is_empty()
+            || !mount.nodes.is_empty()
+        {
             return Err(vault_core::storage::sqlite::Error::CollectionBusy.into());
         }
         let (_, mut store) = mount.folder.mounted_store();
@@ -329,8 +340,8 @@ impl ProtectedMount {
         current: u64,
         retained: u64,
     ) -> Result<MountedFileRestore, DocumentError> {
-        let mut mount = lock_briefly(&self._state)
-            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount =
+            lock_briefly(&self._state).ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) {
             return Err(DocumentError::InvalidLocation);
@@ -363,13 +374,20 @@ impl ProtectedMount {
                 credential,
                 review: review.digest(),
             },
-            path: if review.whole_folder() { self.original_path.clone() } else { self.original_path.join(path) },
+            path: if review.whole_folder() {
+                self.original_path.clone()
+            } else {
+                self.original_path.join(path)
+            },
             review,
             state: Arc::clone(&self._state),
         })
     }
 
-    pub(crate) fn review_stop_folder(&self, caller: ExecutionIdentity) -> Result<MountedStopReview, StopReviewError> {
+    pub(crate) fn review_stop_folder(
+        &self,
+        caller: ExecutionIdentity,
+    ) -> Result<MountedStopReview, StopReviewError> {
         let review = (|| {
             let mut mount = lock_briefly(&self._state)
                 .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
@@ -380,15 +398,25 @@ impl ProtectedMount {
             mount.require_stop_idle()?;
             let authority = Arc::clone(&mount.authority);
             let (target, store) = mount.folder.mounted_store();
-            let [anchor] = target.resources else { return Err(DocumentError::InvalidLocation) };
+            let [anchor] = target.resources else {
+                return Err(DocumentError::InvalidLocation);
+            };
             let collection = store.key.identity();
-            let credential = authority.protected_mount_credential(execution, target, collection)
+            let credential = authority
+                .protected_mount_credential(execution, target, collection)
                 .map_err(DocumentError::Authority)?;
             let tree = store.review_stop_tree()?;
-            let path = self.original_path.to_str().ok_or(DocumentError::InvalidLocation)?;
+            let path = self
+                .original_path
+                .to_str()
+                .ok_or(DocumentError::InvalidLocation)?;
             Ok(MountedStopReview {
                 source: ProtectedRestoreScope {
-                    mount: DocumentTarget { session: target.session, vault: target.vault, resource: *anchor },
+                    mount: DocumentTarget {
+                        session: target.session,
+                        vault: target.vault,
+                        resource: *anchor,
+                    },
                     mount_execution: execution,
                     collection,
                     credential,
@@ -398,10 +426,17 @@ impl ProtectedMount {
                 path: self.original_path.clone(),
                 state: Arc::clone(&self._state),
             })
-        })().map_err(StopReviewError::Folder)?;
-        let parent = review.path.parent().ok_or(StopReviewError::Folder(DocumentError::InvalidLocation))?;
-        self.path_operator.with_operator(|| review.tree.check_space(parent))
-            .map_err(|_| StopReviewError::Space(StopSpaceError::Io(io::ErrorKind::PermissionDenied.into())))?
+        })()
+        .map_err(StopReviewError::Folder)?;
+        let parent = review
+            .path
+            .parent()
+            .ok_or(StopReviewError::Folder(DocumentError::InvalidLocation))?;
+        self.path_operator
+            .with_operator(|| review.tree.check_space(parent))
+            .map_err(|_| {
+                StopReviewError::Space(StopSpaceError::Io(io::ErrorKind::PermissionDenied.into()))
+            })?
             .map_err(StopReviewError::Space)?;
         Ok(review)
     }
@@ -410,10 +445,11 @@ impl ProtectedMount {
         &self,
         caller: ExecutionIdentity,
         path: &str,
-        retained: u64, offset: u32,
+        retained: u64,
+        offset: u32,
     ) -> Result<vault_protocol::broker::protected_history::Contents, DocumentError> {
-        let mut mount = lock_briefly(&self._state)
-            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount =
+            lock_briefly(&self._state).ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) {
             return Err(DocumentError::InvalidLocation);
@@ -437,8 +473,8 @@ impl ProtectedMount {
         path: &str,
         before: Option<u64>,
     ) -> Result<vault_protocol::broker::protected_history::Page, DocumentError> {
-        let mut mount = lock_briefly(&self._state)
-            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount =
+            lock_briefly(&self._state).ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) {
             return Err(DocumentError::InvalidLocation);
@@ -457,23 +493,38 @@ impl ProtectedMount {
     }
 
     pub(crate) fn low_capacity(&self, caller: ExecutionIdentity) -> bool {
-        let Ok(mut mount) = self._state.try_lock() else { return false };
+        let Ok(mut mount) = self._state.try_lock() else {
+            return false;
+        };
         let execution = mount.execution;
-        if !caller.same_sign_in(execution) { return false; }
-        let authority = Arc::clone(&mount.authority);
-        let (target, store) = mount.folder.mounted_store();
-        if authority.deliver_folder_metadata(execution, target, || ()).is_err() {
+        if !caller.same_sign_in(execution) {
             return false;
         }
-        let Ok(usage) = store.store.quota_usage() else { return false };
-        let low = [usage.objects, usage.manifests, usage.commits].iter()
+        let authority = Arc::clone(&mount.authority);
+        let (target, store) = mount.folder.mounted_store();
+        if authority
+            .deliver_folder_metadata(execution, target, || ())
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(usage) = store.store.quota_usage() else {
+            return false;
+        };
+        let low = [usage.objects, usage.manifests, usage.commits]
+            .iter()
             .any(|budget| budget.limit.saturating_sub(budget.used) <= budget.limit / 10);
-        low && authority.deliver_folder_metadata(execution, target, || ()).is_ok()
+        low && authority
+            .deliver_folder_metadata(execution, target, || ())
+            .is_ok()
     }
 
     pub(crate) fn recent_bulk_change(&self) -> bool {
         self._state.try_lock().is_ok_and(|mount| {
-            mount.changes.last_burst.is_some_and(|seen| seen.elapsed().as_secs() < 60)
+            mount
+                .changes
+                .last_burst
+                .is_some_and(|seen| seen.elapsed().as_secs() < 60)
         })
     }
 
@@ -532,7 +583,8 @@ unsafe extern "C" fn callback(
         .run(request, result, arrival)
         .err()
         .unwrap_or(STATUS_SUCCESS);
-    if status == STATUS_SUCCESS && counts_as_change(request.operation, request.options)
+    if status == STATUS_SUCCESS
+        && counts_as_change(request.operation, request.options)
         && let Some(handle) = state.handles.get(&request.handle).copied()
     {
         state.changes.observe(handle.id, std::time::Instant::now());
@@ -643,7 +695,8 @@ struct RecentChanges {
 
 impl RecentChanges {
     fn observe(&mut self, id: u32, now: std::time::Instant) {
-        self.nodes.retain(|_, seen| now.duration_since(*seen).as_secs() < 30);
+        self.nodes
+            .retain(|_, seen| now.duration_since(*seen).as_secs() < 30);
         self.nodes.insert(id, now);
         if self.nodes.len() >= 50 {
             self.last_burst = Some(now);
@@ -670,7 +723,12 @@ struct MountedFolder {
 
 impl MountedFolder {
     fn require_stop_idle(&self) -> Result<(), DocumentError> {
-        if self.stop_hold || self.nodes.values().any(|node| !node.directory() || node.modified || node.delete_pending) {
+        if self.stop_hold
+            || self
+                .nodes
+                .values()
+                .any(|node| !node.directory() || node.modified || node.delete_pending)
+        {
             return Err(vault_core::storage::sqlite::Error::CollectionBusy.into());
         }
         Ok(())

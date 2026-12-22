@@ -103,7 +103,11 @@ fn write_key(directory: &Path, vault: VaultId, key: &mut [u8; 32]) -> Result<(),
 pub fn open(directory: &Path, vault: VaultId) -> Result<Ledger, Error> {
     require_directory(directory)?;
     // The service can check the ledger on multiple threads. Share reads only.
-    let key_file = open_key_file(&directory.join(KEY_FILE), &expected_security()?, FILE_SHARE_READ)?;
+    let key_file = open_key_file(
+        &directory.join(KEY_FILE),
+        &expected_security()?,
+        FILE_SHARE_READ,
+    )?;
     let protected = read_protected_blob(key_file, &HEADER, &context(vault), 32)?;
     if protected.len() != 32 {
         return Err(Error::InvalidBlob);

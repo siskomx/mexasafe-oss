@@ -572,7 +572,13 @@ impl Endpoint {
         deadline: Instant,
         require_current: impl FnMut() -> bool,
     ) -> Result<Option<VerifiedAssertion>, Error> {
-        self.exchange_setup(offer, enrollment, deadline, require_current, prompt::import::encode_sqlserver_setup)
+        self.exchange_setup(
+            offer,
+            enrollment,
+            deadline,
+            require_current,
+            prompt::import::encode_sqlserver_setup,
+        )
     }
 
     fn exchange_setup(

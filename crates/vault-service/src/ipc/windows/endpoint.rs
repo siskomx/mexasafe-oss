@@ -34,7 +34,9 @@ use windows_sys::Win32::{
 use super::{BoundPeer, DispatchError, Sid};
 use crate::{
     coordinator::Coordinator,
-    databases::{DispatchError as DatabaseError, postgres, sql_server, sqlite::approval::SessionDatabase},
+    databases::{
+        DispatchError as DatabaseError, postgres, sql_server, sqlite::approval::SessionDatabase,
+    },
     documents::{
         DocumentError as DocumentOperationError, OpenError,
         endpoint::{
@@ -459,11 +461,19 @@ impl Endpoint {
         &mut self,
         session: &mut sql_server::session::Session,
     ) -> Result<bool, Error> {
-        let Some(DatabaseMessage { pipe, caller, bytes, label }) = self.poll_database_message()?
+        let Some(DatabaseMessage {
+            pipe,
+            caller,
+            bytes,
+            label,
+        }) = self.poll_database_message()?
         else {
             return Ok(false);
         };
-        session.dispatch(caller, bytes, label, |reply| write_database_reply(pipe, reply))
+        session
+            .dispatch(caller, bytes, label, |reply| {
+                write_database_reply(pipe, reply)
+            })
             .map_err(database_error)?;
         Ok(true)
     }

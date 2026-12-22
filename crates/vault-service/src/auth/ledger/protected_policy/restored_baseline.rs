@@ -43,7 +43,10 @@ impl Ledger {
         for (position, folder) in folders.iter().enumerate() {
             let position = position as i64;
             let body = seal_payload(
-                &self.key, FOLDER_HEADER, &folder_binding(&self.key, position), folder.encode(),
+                &self.key,
+                FOLDER_HEADER,
+                &folder_binding(&self.key, position),
+                folder.encode(),
             )?;
             tx.execute(
                 "INSERT INTO restored_protected_folders(position,body) VALUES(?1,?2)",
@@ -62,10 +65,7 @@ impl Ledger {
     }
 }
 
-fn read_baseline(
-    connection: &Connection,
-    key: &LedgerKey,
-) -> Result<Option<Baseline>, Error> {
+fn read_baseline(connection: &Connection, key: &LedgerKey) -> Result<Option<Baseline>, Error> {
     let body: Option<Vec<u8>> = connection
         .query_row(
             "SELECT substr(body,1,?1) FROM restored_protected_policy WHERE id=1",

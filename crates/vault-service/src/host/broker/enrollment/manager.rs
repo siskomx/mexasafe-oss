@@ -524,15 +524,15 @@ impl Manager {
             .name("mexasafe-key-recovery".into())
             .spawn(move || {
                 let Some(material) = material else {
-                    let status = InteractiveSession::observe_operator(&caller)
-                        .ok()
-                        .and_then(|interactive| {
+                    let status = InteractiveSession::observe_operator(&caller).ok().and_then(
+                        |interactive| {
                             let status = catalog
                                 .inspect_recovery(&worker_authority, attempt, execution)
                                 .ok()?;
                             interactive.require_current().ok()?;
                             Some(status)
-                        });
+                        },
+                    );
                     let state = match status {
                         Some(RecoveryStatus::Unrevoked) => recovery::State::Unrevoked,
                         Some(RecoveryStatus::Locked) => recovery::State::Locked,
@@ -691,11 +691,21 @@ impl Manager {
                 .map(|configured| configured.scope()),
             import::Kind::Postgres => self
                 .catalog
-                .server_setup(execution.principal, vault, collection, crate::databases::server_setup::Engine::Postgres)
+                .server_setup(
+                    execution.principal,
+                    vault,
+                    collection,
+                    crate::databases::server_setup::Engine::Postgres,
+                )
                 .map(|configured| configured.scope()),
             import::Kind::SqlServer => self
                 .catalog
-                .server_setup(execution.principal, vault, collection, crate::databases::server_setup::Engine::SqlServer)
+                .server_setup(
+                    execution.principal,
+                    vault,
+                    collection,
+                    crate::databases::server_setup::Engine::SqlServer,
+                )
                 .map(|configured| configured.scope()),
             import::Kind::Folder => self
                 .catalog
@@ -752,10 +762,16 @@ impl Manager {
                                             execution,
                                         ),
                                         import::Kind::Postgres => catalog.inspect_server_setup(
-                                            &worker_authority, attempt, execution, crate::databases::server_setup::Engine::Postgres,
+                                            &worker_authority,
+                                            attempt,
+                                            execution,
+                                            crate::databases::server_setup::Engine::Postgres,
                                         ),
                                         import::Kind::SqlServer => catalog.inspect_server_setup(
-                                            &worker_authority, attempt, execution, crate::databases::server_setup::Engine::SqlServer,
+                                            &worker_authority,
+                                            attempt,
+                                            execution,
+                                            crate::databases::server_setup::Engine::SqlServer,
                                         ),
                                         import::Kind::Document => catalog.inspect_first_import(
                                             &worker_authority,
@@ -872,12 +888,14 @@ impl Manager {
                     }
                     .run_dedicated_root(&caller, pending, submitted)
                     .map(|head| head.map(|root| root.root.revision)),
-                    import::Kind::Sqlite | import::Kind::Postgres | import::Kind::SqlServer => DatabaseSetup {
-                        catalog: &catalog,
-                        prompt,
+                    import::Kind::Sqlite | import::Kind::Postgres | import::Kind::SqlServer => {
+                        DatabaseSetup {
+                            catalog: &catalog,
+                            prompt,
+                        }
+                        .run_submitted(&caller, pending, submitted, kind)
+                        .map(|version| version.map(|receipt| receipt.0))
                     }
-                    .run_submitted(&caller, pending, submitted, kind)
-                    .map(|version| version.map(|receipt| receipt.0)),
                     import::Kind::Folder => {
                         let Some(progress) = worker_progress else {
                             return Status::Import(kind, import::State::Failed);
@@ -1545,7 +1563,9 @@ mod tests {
 
     #[test]
     fn shared_enrollment_audit_distinguishes_trust_and_protocol_errors() {
-        use crate::sharing::{ConnectError, SharedEnrollmentExchangeError, SharedHostOpenError, kerberos};
+        use crate::sharing::{
+            ConnectError, SharedEnrollmentExchangeError, SharedHostOpenError, kerberos,
+        };
 
         assert_eq!(
             Error::SharedHost(SharedHostOpenError::Host(ConnectError::WrongHost))

@@ -332,7 +332,10 @@ pub(crate) fn denied(command: Command<'_>) -> ReplyFrame {
         Command::ProtectedHistory { id, request } => {
             use broker::protected_history::Action;
             if matches!(request.action, Action::Browse { .. }) {
-                return ReplyFrame::HistoryContents(broker::protected_history::encode_contents(id, Err(Refusal::Denied)));
+                return ReplyFrame::HistoryContents(broker::protected_history::encode_contents(
+                    id,
+                    Err(Refusal::Denied),
+                ));
             }
             if matches!(request.action, Action::List { .. }) {
                 return ReplyFrame::ProtectedHistory(Box::new(
@@ -375,7 +378,8 @@ pub(crate) fn denied(command: Command<'_>) -> ReplyFrame {
         }
         Command::ProtectedPolicy { id, .. } => {
             return ReplyFrame::ProtectedPolicy(Box::new(broker::protected_policy::encode_reply(
-                id, Err(Refusal::Denied),
+                id,
+                Err(Refusal::Denied),
             )));
         }
         Command::ProtectedPolicyEdit { id, .. } => {

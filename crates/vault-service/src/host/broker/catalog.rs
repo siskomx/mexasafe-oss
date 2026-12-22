@@ -74,10 +74,12 @@ pub struct VaultPaths {
     pub(in crate::host) history_grants: crate::installed_policy::HistoryGrants,
     pub databases: BTreeMap<ResourceId, ConfiguredDatabase>,
     pub postgres: BTreeMap<ResourceId, Arc<ConfiguredServer>>,
-    pub(crate) sql_server: BTreeMap<ResourceId, Arc<crate::databases::sql_server::ConfiguredServer>>,
+    pub(crate) sql_server:
+        BTreeMap<ResourceId, Arc<crate::databases::sql_server::ConfiguredServer>>,
     pub database_setups: BTreeMap<[u8; 16], ConfiguredSetup>,
     pub postgres_setups: BTreeMap<[u8; 16], PostgresSetup>,
-    pub(crate) sql_server_setups: BTreeMap<[u8; 16], crate::databases::server_setup::ConfiguredSetup>,
+    pub(crate) sql_server_setups:
+        BTreeMap<[u8; 16], crate::databases::server_setup::ConfiguredSetup>,
     pub registration: Option<VaultRegistration>,
     pub recovery_recipients: BTreeMap<[u8; 16], (PrincipalId, RecipientIdentity)>,
     pub first_imports: BTreeMap<[u8; 16], ConfiguredImport>,
@@ -674,18 +676,18 @@ impl Catalog {
         } else {
             let entry = if hosted {
                 ledger.owned_document_resource(resource, owner_credential)
-        } else if removing {
-            ledger.share_removal_resource(
-                resource,
-                configured.owner_credential,
-                configured.recipient_credential,
-                owner,
-                mode,
-            )
-        } else {
-            ledger.resource_for_mode(resource, configured.owner_credential, mode)
-        }
-        .map_err(ShareSourceError::Ledger)?;
+            } else if removing {
+                ledger.share_removal_resource(
+                    resource,
+                    configured.owner_credential,
+                    configured.recipient_credential,
+                    owner,
+                    mode,
+                )
+            } else {
+                ledger.resource_for_mode(resource, configured.owner_credential, mode)
+            }
+            .map_err(ShareSourceError::Ledger)?;
             if !paths.collections.contains_key(&entry.collection.collection)
                 || paths.is_database_collection(entry.collection.collection)
             {
@@ -1062,38 +1064,70 @@ impl Catalog {
         engine: crate::databases::server_setup::Engine,
     ) -> Result<ServerSetupSources<'_>, ImportSourceError> {
         use crate::databases::server_setup::Engine;
-        authority.require_setup(attempt, execution).map_err(ImportSourceError::Authority)?;
+        authority
+            .require_setup(attempt, execution)
+            .map_err(ImportSourceError::Authority)?;
         let scope = attempt.scope();
         let vault = scope.collection.vault;
-        let paths = self.vaults.get(&vault).ok_or(ImportSourceError::UnknownBinding)?;
+        let paths = self
+            .vaults
+            .get(&vault)
+            .ok_or(ImportSourceError::UnknownBinding)?;
         let configured = self
-            .server_setup(execution.principal, vault, scope.collection.collection, engine)
+            .server_setup(
+                execution.principal,
+                vault,
+                scope.collection.collection,
+                engine,
+            )
             .filter(|configured| attempt.is_database() && configured.scope() == scope)
             .ok_or(ImportSourceError::UnknownBinding)?;
         let (resource, database, destination) = match engine {
             Engine::Postgres => {
-                let server = paths.postgres.get(&configured.resource)
+                let server = paths
+                    .postgres
+                    .get(&configured.resource)
                     .ok_or(ImportSourceError::UnknownBinding)?;
-                (server.resource, &server.database, server.destination_binding())
+                (
+                    server.resource,
+                    &server.database,
+                    server.destination_binding(),
+                )
             }
             Engine::SqlServer => {
-                let server = paths.sql_server.get(&configured.resource)
+                let server = paths
+                    .sql_server
+                    .get(&configured.resource)
                     .ok_or(ImportSourceError::UnknownBinding)?;
-                (server.resource, &server.database, server.destination_binding())
+                (
+                    server.resource,
+                    &server.database,
+                    server.destination_binding(),
+                )
             }
         };
-        if resource != configured.resource || database.collection != configured.collection
+        if resource != configured.resource
+            || database.collection != configured.collection
             || destination != configured.destination
         {
             return Err(ImportSourceError::UnknownBinding);
         }
-        let operator_label = self.users.get(&execution.principal).ok_or(ImportSourceError::UnknownBinding)?;
-        let vault_label = paths.registration.as_ref().ok_or(ImportSourceError::UnknownBinding)?.label();
+        let operator_label = self
+            .users
+            .get(&execution.principal)
+            .ok_or(ImportSourceError::UnknownBinding)?;
+        let vault_label = paths
+            .registration
+            .as_ref()
+            .ok_or(ImportSourceError::UnknownBinding)?
+            .label();
         let owner = service_user_sid().map_err(ImportSourceError::ServiceIdentity)?;
         let directory = open_service_directory(&paths.ledger_directory, &owner)
             .map_err(ImportSourceError::Directory)?;
         let (ledger, enrollment) = open_setup_enrollment(paths, attempt, execution)?;
-        authority.require_setup(attempt, execution).map_err(ImportSourceError::Authority)?;
+        authority
+            .require_setup(attempt, execution)
+            .map_err(ImportSourceError::Authority)?;
         Ok(ServerSetupSources {
             configured,
             operator_label,
@@ -1114,22 +1148,33 @@ impl Catalog {
     ) -> Result<CollectionImportStatus, ImportSourceError> {
         use crate::databases::server_setup::Engine;
         let inputs = self.resolve_server_setup(authority, attempt, execution, engine)?;
-        let status = inputs.ledger.first_import_status(attempt.scope(), execution.principal)
+        let status = inputs
+            .ledger
+            .first_import_status(attempt.scope(), execution.principal)
             .map_err(ImportSourceError::Ledger)?;
         if let CollectionImportStatus::Committed(_) = status {
             let configured = inputs.configured;
             match engine {
                 Engine::Postgres => inputs.ledger.postgres_resource(
-                    configured.resource, configured.credential, configured.operator,
-                    configured.collection, configured.destination,
+                    configured.resource,
+                    configured.credential,
+                    configured.operator,
+                    configured.collection,
+                    configured.destination,
                 ),
                 Engine::SqlServer => inputs.ledger.sqlserver_resource(
-                    configured.resource, configured.credential, configured.operator,
-                    configured.collection, configured.destination,
+                    configured.resource,
+                    configured.credential,
+                    configured.operator,
+                    configured.collection,
+                    configured.destination,
                 ),
-            }.map_err(ImportSourceError::Ledger)?;
+            }
+            .map_err(ImportSourceError::Ledger)?;
         }
-        authority.require_setup(attempt, execution).map_err(ImportSourceError::Authority)?;
+        authority
+            .require_setup(attempt, execution)
+            .map_err(ImportSourceError::Authority)?;
         Ok(status)
     }
 
@@ -1439,7 +1484,9 @@ impl Catalog {
                     ));
                 }
                 RecoveryTarget::SqlServer(binding) => {
-                    let server = paths.sql_server.get(&binding.resource)
+                    let server = paths
+                        .sql_server
+                        .get(&binding.resource)
                         .ok_or(RecoverySourceError::UnknownBinding)?;
                     if server.resource != binding.resource
                         || server.database.collection != binding.collection
@@ -1850,7 +1897,8 @@ impl Catalog {
                 .filter(|configured| {
                     configured.collection == child.collection
                         && configured.operator == intent.execution.principal
-                        && ledger.reconcile_credential(configured.operator, configured.credential)
+                        && ledger
+                            .reconcile_credential(configured.operator, configured.credential)
                             .is_ok_and(|current| current == Some(intent.credential))
                         && configured.resource == child.anchor
                 })
@@ -2026,8 +2074,7 @@ fn dedicated_folder_resources(
     principal: PrincipalId,
 ) -> Result<Option<FolderResources>, ledger::Error> {
     let mut assigned = paths.first_imports.values().filter(|configured| {
-        configured.operator == principal
-            && resources.binary_search(&configured.resource).is_ok()
+        configured.operator == principal && resources.binary_search(&configured.resource).is_ok()
     });
     let Some(configured) = assigned.next() else {
         return Ok(None);

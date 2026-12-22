@@ -194,7 +194,9 @@ impl Coordinator {
             (true, false) => Access::Read,
             (false, true) => Access::Write,
             (false, false) => Access::SCOPED_WRITE.into_iter().find(|access| {
-                state.authorize_resource(caller, target, access.operations()[0], now).is_ok()
+                state
+                    .authorize_resource(caller, target, access.operations()[0], now)
+                    .is_ok()
             })?,
         };
         let result = deliver(access);

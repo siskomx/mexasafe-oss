@@ -326,12 +326,21 @@ impl Sources {
         if collections.is_empty() {
             return Err(Refusal::Denied);
         }
-        let status = self.protected
+        let status = self
+            .protected
             .lock()
             .map_err(|_| Refusal::Unavailable)?
-            .control(authority, owner, request.vault, request.action, &collections)?;
+            .control(
+                authority,
+                owner,
+                request.vault,
+                request.action,
+                &collections,
+            )?;
         if request.action == Action::Stop {
-            authority.stop_protected_hosting(owner, request.vault).map_err(|_| Refusal::Unavailable)?;
+            authority
+                .stop_protected_hosting(owner, request.vault)
+                .map_err(|_| Refusal::Unavailable)?;
         }
         Ok(status)
     }

@@ -738,8 +738,8 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let edit = EditWorkspace::new(target.session, VersionId([8; 16]), "draft.txt", 128)
-                .unwrap();
+            let edit =
+                EditWorkspace::new(target.session, VersionId([8; 16]), "draft.txt", 128).unwrap();
             let mut workspace = NamedWorkspace::from_edit(target, caller, edit).unwrap();
             workspace.dirty = dirty;
 

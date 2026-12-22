@@ -57,7 +57,12 @@ impl Coordinator {
         caller: ExecutionIdentity,
         scope: ProtectedPolicyScope,
     ) -> Result<(EnrollmentAttempt, ApprovalCancellation), Error> {
-        self.begin_management(deadline, caller, scope.vault, ManagementPurpose::ProtectedPolicy(scope))
+        self.begin_management(
+            deadline,
+            caller,
+            scope.vault,
+            ManagementPurpose::ProtectedPolicy(scope),
+        )
     }
 
     pub(crate) fn require_protected_policy_edit(
@@ -66,7 +71,8 @@ impl Coordinator {
         caller: ExecutionIdentity,
         scope: ProtectedPolicyScope,
     ) -> Result<(), Error> {
-        self.authority()?.require_protected_policy_edit(attempt, caller, scope, self.now())
+        self.authority()?
+            .require_protected_policy_edit(attempt, caller, scope, self.now())
     }
 
     pub(crate) fn cancel_protected_policy_edit(
@@ -88,7 +94,9 @@ impl Coordinator {
     ) -> Result<T, PublishError<E>> {
         let mut state = self.authority().map_err(PublishError::Authority)?;
         let now = self.now();
-        state.require_protected_policy_edit(attempt, caller, scope, now).map_err(PublishError::Authority)?;
+        state
+            .require_protected_policy_edit(attempt, caller, scope, now)
+            .map_err(PublishError::Authority)?;
         let recipient = assertion.recipient();
         if assertion.challenge() != attempt.challenge
             || recipient.vault != scope.vault
@@ -100,13 +108,19 @@ impl Coordinator {
             || presence.profile != PresenceProfile::ConnectionMonitored
             || presence.valid_until <= now
         {
-            return Err(PublishError::Authority(Error::Denied(Denied::InvalidApproval)));
+            return Err(PublishError::Authority(Error::Denied(
+                Denied::InvalidApproval,
+            )));
         }
         state.management.take();
         // Retire every affected session under authority before durable publication.
         // A failure can leave the commit outcome unknown, so block the old policy either way.
         state.protected_policy_reload.insert(scope.vault);
-        for record in state.sessions.values_mut().filter(|record| record.vault == scope.vault) {
+        for record in state
+            .sessions
+            .values_mut()
+            .filter(|record| record.vault == scope.vault)
+        {
             record.revoke(RevokeReason::PolicyChanged);
         }
         publish().map_err(PublishError::Storage)
@@ -121,7 +135,12 @@ impl Authority {
         scope: ProtectedPolicyScope,
         now: u64,
     ) -> Result<(), Error> {
-        self.require_management(attempt, ManagementPurpose::ProtectedPolicy(scope), caller, now)?;
+        self.require_management(
+            attempt,
+            ManagementPurpose::ProtectedPolicy(scope),
+            caller,
+            now,
+        )?;
         if !self.authorizes_protected_policy_edit(caller, scope) {
             return Err(Error::Denied(Denied::PolicyDenied));
         }
@@ -136,13 +155,20 @@ impl Authority {
         scope.review != [0; 32]
             && scope.credential != [0; 16]
             && !self.protected_policy_reload.contains(&scope.vault)
-            && self.setup_grants.contains(&(caller.principal, scope.vault, scope.collection))
-            && self.enrollment_grants.contains(&(caller.principal, scope.vault))
-            && policy::allows(&self.grants, Access {
-                principal: caller.principal,
-                vault: scope.vault,
-                resource: scope.anchor,
-                operation: Operation::Create,
-            })
+            && self
+                .setup_grants
+                .contains(&(caller.principal, scope.vault, scope.collection))
+            && self
+                .enrollment_grants
+                .contains(&(caller.principal, scope.vault))
+            && policy::allows(
+                &self.grants,
+                Access {
+                    principal: caller.principal,
+                    vault: scope.vault,
+                    resource: scope.anchor,
+                    operation: Operation::Create,
+                },
+            )
     }
 }

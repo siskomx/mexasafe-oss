@@ -123,7 +123,14 @@ impl Ledger {
         recovery: &RecipientKey,
         commit: impl FnOnce(Transaction<'_>, VersionId) -> Result<VersionId, Error>,
     ) -> Result<VersionId, Error> {
-        self.publish_server_database_setup(resource, scope, RouteAuthority::Postgres(destination), credential, recovery, commit)
+        self.publish_server_database_setup(
+            resource,
+            scope,
+            RouteAuthority::Postgres(destination),
+            credential,
+            recovery,
+            commit,
+        )
     }
 
     #[cfg(any(windows, test))]
@@ -136,7 +143,14 @@ impl Ledger {
         recovery: &RecipientKey,
         commit: impl FnOnce(Transaction<'_>, VersionId) -> Result<VersionId, Error>,
     ) -> Result<VersionId, Error> {
-        self.publish_server_database_setup(resource, scope, RouteAuthority::SqlServer(destination), credential, recovery, commit)
+        self.publish_server_database_setup(
+            resource,
+            scope,
+            RouteAuthority::SqlServer(destination),
+            credential,
+            recovery,
+            commit,
+        )
     }
 
     #[cfg(any(windows, test))]
@@ -235,14 +249,7 @@ impl Ledger {
         };
         collection_setup::insert(&tx, &self.key, collection, &setup)?;
         collection_recovery::insert(&tx, &self.key, collection, recovery)?;
-        insert_initial(
-            &tx,
-            &self.key,
-            resource,
-            recipient.record_id,
-            entry,
-            route,
-        )?;
+        insert_initial(&tx, &self.key, resource, recipient.record_id, entry, route)?;
         collection_setup::record_completion(&tx, &self.key, collection, &setup, receipt)?;
         commit(tx, receipt)
     }
@@ -320,7 +327,12 @@ impl Ledger {
                         Err(Error::ExistingResource)
                     };
                 }
-                if matches!(mode, RouteAuthority::Database | RouteAuthority::Postgres(_) | RouteAuthority::SqlServer(_)) {
+                if matches!(
+                    mode,
+                    RouteAuthority::Database
+                        | RouteAuthority::Postgres(_)
+                        | RouteAuthority::SqlServer(_)
+                ) {
                     return Err(Error::ApprovalMismatch);
                 }
                 (revision.checked_add(1).ok_or(Error::InvalidRecord)?, mode)
@@ -549,7 +561,13 @@ impl Ledger {
         scope: CollectionIdentity,
         destination: [u8; 32],
     ) -> Result<Resource, Error> {
-        self.resource_for_database(resource, credential, principal, scope, RouteAuthority::SqlServer(destination))
+        self.resource_for_database(
+            resource,
+            credential,
+            principal,
+            scope,
+            RouteAuthority::SqlServer(destination),
+        )
     }
 
     fn resource_for_database(
@@ -767,7 +785,11 @@ impl Resource {
                 if !self.directories.is_empty() || destination == [0; 32] {
                     return Err(Error::InvalidRecord);
                 }
-                plain.push(if matches!(authority, RouteAuthority::Postgres(_)) { 4 } else { 5 });
+                plain.push(if matches!(authority, RouteAuthority::Postgres(_)) {
+                    4
+                } else {
+                    5
+                });
                 plain.extend(destination);
             }
             RouteAuthority::LegacyShare(mode) => plain.push(mode_tag(mode)),
@@ -807,7 +829,11 @@ impl Resource {
                 if depth == 0 && destination.len() == 32 && destination != [0; 32] =>
             {
                 let destination = destination.try_into().map_err(|_| Error::InvalidRecord)?;
-                if *tag == 4 { RouteAuthority::Postgres(destination) } else { RouteAuthority::SqlServer(destination) }
+                if *tag == 4 {
+                    RouteAuthority::Postgres(destination)
+                } else {
+                    RouteAuthority::SqlServer(destination)
+                }
             }
             [tag @ (1 | 2), owner @ ..] if owner.len() == 16 && owner != [0; 16] => {
                 RouteAuthority::Shared {

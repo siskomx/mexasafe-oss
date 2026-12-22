@@ -79,7 +79,9 @@ fn compatibility_details(reported: u32, build: Option<WindowsBuild>) -> String {
         None => crate::window::home::tr("Unavailable", "No disponible").to_owned(),
     };
     if crate::window::home::spanish() {
-        return format!("Versión de Windows  {build}\nAPI WebAuthn detectada  {reported}\nAPI WebAuthn necesaria  {MIN_SECURITY_KEY_API_VERSION} o posterior\n\nEsta comprobación solo evalúa Windows. Verifica tu llave en un equipo compatible.");
+        return format!(
+            "Versión de Windows  {build}\nAPI WebAuthn detectada  {reported}\nAPI WebAuthn necesaria  {MIN_SECURITY_KEY_API_VERSION} o posterior\n\nEsta comprobación solo evalúa Windows. Verifica tu llave en un equipo compatible."
+        );
     }
     format!(
         "Windows build  {build}\nReported WebAuthn API  {reported}\nRequired WebAuthn API  {MIN_SECURITY_KEY_API_VERSION} or later\n\nThis check measures Windows API support. A security key that is set up still needs fresh verification on a compatible setup."
@@ -93,7 +95,10 @@ pub(crate) fn show_key_compatibility(window: HWND, reported: u32) {
             DETAILS => {
                 let _ = task_dialog(
                     window,
-                    localized_wide!("Mexasafe · Security-key compatibility", "Mexasafe · Compatibilidad de la llave"),
+                    localized_wide!(
+                        "Mexasafe · Security-key compatibility",
+                        "Mexasafe · Compatibilidad de la llave"
+                    ),
                     localized_wide!("Security-key compatibility", "Compatibilidad de la llave"),
                     &compatibility_details(reported, local_build),
                     &[],
@@ -104,10 +109,18 @@ pub(crate) fn show_key_compatibility(window: HWND, reported: u32) {
             COMBINATIONS => {
                 let _ = task_dialog(
                     window,
-                    localized_wide!("Mexasafe · Windows and security-key combinations", "Mexasafe · Windows y llaves compatibles"),
-                    localized_wide!("Windows and security-key combinations", "Windows y llaves compatibles"),
-                    crate::window::home::tr(COMBINATION_EVIDENCE,
-                        "Windows 11 x64, compilación 26200, con llave FIDO USB registrada.\n\nUna prueba de desarrollo sin firma confirmó la aprobación con llave, los nombres de archivo y la reapertura de la versión guardada.\n\nLa certificación por actualización, modelo y firmware sigue pendiente."),
+                    localized_wide!(
+                        "Mexasafe · Windows and security-key combinations",
+                        "Mexasafe · Windows y llaves compatibles"
+                    ),
+                    localized_wide!(
+                        "Windows and security-key combinations",
+                        "Windows y llaves compatibles"
+                    ),
+                    crate::window::home::tr(
+                        COMBINATION_EVIDENCE,
+                        "Windows 11 x64, compilación 26200, con llave FIDO USB registrada.\n\nUna prueba de desarrollo sin firma confirmó la aprobación con llave, los nombres de archivo y la reapertura de la versión guardada.\n\nLa certificación por actualización, modelo y firmware sigue pendiente.",
+                    ),
                     &[],
                     true,
                 );
@@ -142,33 +155,51 @@ unsafe extern "system" fn compatibility_dialog(
     unsafe {
         match message {
             WM_INITDIALOG => {
-                SetWindowTextW(window, localized_wide!("Mexasafe · Security-key compatibility", "Mexasafe · Compatibilidad de la llave"));
+                SetWindowTextW(
+                    window,
+                    localized_wide!(
+                        "Mexasafe · Security-key compatibility",
+                        "Mexasafe · Compatibilidad de la llave"
+                    ),
+                );
                 let controls = [
                     (w!("STATIC"), w!(""), SS_OWNERDRAW, ICON, [161, 9, 52, 40]),
                     (
                         w!("STATIC"),
-                        localized_wide!("Windows security-key support unavailable", "Windows no puede verificar la llave"),
+                        localized_wide!(
+                            "Windows security-key support unavailable",
+                            "Windows no puede verificar la llave"
+                        ),
                         SS_CENTER,
                         HEADING,
                         [13, 55, 348, 25],
                     ),
                     (
                         w!("STATIC"),
-                        localized_wide!("Required security-key support could not be verified.", "No se pudo confirmar la compatibilidad con la llave."),
+                        localized_wide!(
+                            "Required security-key support could not be verified.",
+                            "No se pudo confirmar la compatibilidad con la llave."
+                        ),
                         SS_CENTER | SS_CENTERIMAGE,
                         WARNING,
                         [13, 85, 348, 21],
                     ),
                     (
                         w!("STATIC"),
-                        localized_wide!("Use a compatible Windows setup for fresh verification.", "Usa una versión compatible de Windows para verificar tu llave."),
+                        localized_wide!(
+                            "Use a compatible Windows setup for fresh verification.",
+                            "Usa una versión compatible de Windows para verificar tu llave."
+                        ),
                         SS_CENTER,
                         0,
                         [13, 111, 348, 15],
                     ),
                     (
                         w!("BUTTON"),
-                        localized_wide!("View compatibility details", "Ver detalles de compatibilidad"),
+                        localized_wide!(
+                            "View compatibility details",
+                            "Ver detalles de compatibilidad"
+                        ),
                         WS_TABSTOP | BS_OWNERDRAW as u32,
                         DETAILS,
                         [56, 133, 142, 19],
@@ -182,7 +213,10 @@ unsafe extern "system" fn compatibility_dialog(
                     ),
                     (
                         w!("BUTTON"),
-                        localized_wide!("Windows and security-key combinations", "Windows y llaves compatibles"),
+                        localized_wide!(
+                            "Windows and security-key combinations",
+                            "Windows y llaves compatibles"
+                        ),
                         WS_TABSTOP,
                         COMBINATIONS,
                         [56, 161, 178, 17],

@@ -54,8 +54,8 @@ use vault_protocol::{
         delete, domain_review, export,
         import::{self, Kind},
         inventory::Summary,
-        profiles, protected_backup, protected_history, protected_policy, protected_release, recovery as recovery_protocol,
-        resources, share,
+        profiles, protected_backup, protected_history, protected_policy, protected_release,
+        recovery as recovery_protocol, resources, share,
     },
     database::Access,
     folder::selection::Handoff as FolderHandoff,
@@ -153,8 +153,7 @@ const SERVICE_COPY: u16 = 155;
 const SERVICE_RECOVERY: u16 = 203;
 const FOLDER_RETURNED: &str =
     "The files were returned to their original folder. Sealed history is retained.";
-const FOLDER_RETURNING: &str =
-    "Returning the files to their original folder. Select Stop protecting a folder again to check progress.";
+const FOLDER_RETURNING: &str = "Returning the files to their original folder. Select Stop protecting a folder again to check progress.";
 const BACKUP_NOT_SET_UP: &str =
     "Backups are not set up on this PC yet. An administrator sets them up with mexasafe-setup.";
 const LOCK_CLOSED: &str = "Vault locked. Unlock to open protected files again.";
@@ -205,13 +204,38 @@ const DASHBOARD_EDIT_PROGRAMS: u16 = 198;
 const DASHBOARD_RECOVERY: u16 = 199;
 #[path = "home.rs"]
 pub(crate) mod home;
-use home::{HOME, FOLDERS, RECOVERY, BACKUPS, SETTINGS, HEALTH, HELP, LANGUAGE, THEME, IDLE, KEYS, BUSINESS, SPIKE, SETUP};
+use home::{
+    BACKUPS, BUSINESS, FOLDERS, HEALTH, HELP, HOME, IDLE, KEYS, LANGUAGE, RECOVERY, SETTINGS,
+    SETUP, SPIKE, THEME,
+};
 const DASHBOARD_CONTROLS: [u16; 27] = [
-    HOME, FOLDERS, RECOVERY, BACKUPS, SETTINGS, HEALTH, HELP, LANGUAGE, THEME, IDLE, KEYS, BUSINESS, SPIKE, SETUP,
-    DASHBOARD_LOCK_STATE, DASHBOARD_UNLOCK, DASHBOARD_LOCK, PROTECTED_RESTORE,
-    DASHBOARD_BACKUP, DASHBOARD_STOP, DASHBOARD_FOLDERS_LABEL, DASHBOARD_FOLDERS,
-    DASHBOARD_PROGRAMS_LABEL, DASHBOARD_PROGRAMS,
-    DASHBOARD_EDIT_FOLDERS, DASHBOARD_EDIT_PROGRAMS, DASHBOARD_RECOVERY,
+    HOME,
+    FOLDERS,
+    RECOVERY,
+    BACKUPS,
+    SETTINGS,
+    HEALTH,
+    HELP,
+    LANGUAGE,
+    THEME,
+    IDLE,
+    KEYS,
+    BUSINESS,
+    SPIKE,
+    SETUP,
+    DASHBOARD_LOCK_STATE,
+    DASHBOARD_UNLOCK,
+    DASHBOARD_LOCK,
+    PROTECTED_RESTORE,
+    DASHBOARD_BACKUP,
+    DASHBOARD_STOP,
+    DASHBOARD_FOLDERS_LABEL,
+    DASHBOARD_FOLDERS,
+    DASHBOARD_PROGRAMS_LABEL,
+    DASHBOARD_PROGRAMS,
+    DASHBOARD_EDIT_FOLDERS,
+    DASHBOARD_EDIT_PROGRAMS,
+    DASHBOARD_RECOVERY,
 ];
 const LOCKED_CONTROLS: [u16; 5] = [
     LOCKED_HEADING,
@@ -223,52 +247,172 @@ const LOCKED_CONTROLS: [u16; 5] = [
 /// First-release (ADR 0801) items of the Manage vault menu.
 fn release_menu() -> [(u16, *const u16); 4] {
     [
-        (OPEN_EXPLORER, localized_wide!("Open in File &Explorer", "Abrir en el &Explorador")),
-        (SECURITY_KEYS_MENU, localized_wide!("Security &keys…", "&Llaves de seguridad…")),
-        (VAULT_BACKUP_MENU, localized_wide!("Back &up vault…", "&Respaldar bóveda…")),
-        (SERVICE_STATUS_MENU, localized_wide!("Service statu&s…", "Estado del &servicio…")),
+        (
+            OPEN_EXPLORER,
+            localized_wide!("Open in File &Explorer", "Abrir en el &Explorador"),
+        ),
+        (
+            SECURITY_KEYS_MENU,
+            localized_wide!("Security &keys…", "&Llaves de seguridad…"),
+        ),
+        (
+            VAULT_BACKUP_MENU,
+            localized_wide!("Back &up vault…", "&Respaldar bóveda…"),
+        ),
+        (
+            SERVICE_STATUS_MENU,
+            localized_wide!("Service statu&s…", "Estado del &servicio…"),
+        ),
     ]
 }
 /// Everything else, kept reachable under Manage vault → More. An ID of 0
 /// draws a separator between related groups.
 fn more_menu() -> [(u16, *const u16); 24] {
     [
-        (MANAGE_VAULT, localized_wide!("Folders and &programs…", "Carpetas y &programas…")),
-        (CHOOSE_VAULT, localized_wide!("Choose &vault…", "Elegir &bóveda…")),
-        (BROWSE_BUTTON, localized_wide!("&Refresh files", "&Actualizar archivos")),
+        (
+            MANAGE_VAULT,
+            localized_wide!("Folders and &programs…", "Carpetas y &programas…"),
+        ),
+        (
+            CHOOSE_VAULT,
+            localized_wide!("Choose &vault…", "Elegir &bóveda…"),
+        ),
+        (
+            BROWSE_BUTTON,
+            localized_wide!("&Refresh files", "&Actualizar archivos"),
+        ),
         (0, null()),
-        (IMPORT_FILES, localized_wide!("&Import files…", "&Importar archivos…")),
-        (MIGRATION_MENU, localized_wide!("Protect an e&xisting folder…", "Proteger una carpeta e&xistente…")),
-        (FILE_IMPORT_MENU, localized_wide!("Set up the &Mexasafe folder…", "Configurar la carpeta &Mexasafe…")),
-        (COPY_STATUS_MENU, localized_wide!("Check import &status…", "Consultar estado de la impor&tación…")),
+        (
+            IMPORT_FILES,
+            localized_wide!("&Import files…", "&Importar archivos…"),
+        ),
+        (
+            MIGRATION_MENU,
+            localized_wide!(
+                "Protect an e&xisting folder…",
+                "Proteger una carpeta e&xistente…"
+            ),
+        ),
+        (
+            FILE_IMPORT_MENU,
+            localized_wide!(
+                "Set up the &Mexasafe folder…",
+                "Configurar la carpeta &Mexasafe…"
+            ),
+        ),
+        (
+            COPY_STATUS_MENU,
+            localized_wide!(
+                "Check import &status…",
+                "Consultar estado de la impor&tación…"
+            ),
+        ),
         (0, null()),
-        (RESUME_EDIT_MENU, localized_wide!("Resume &editing…", "&Reanudar edición…")),
-        (RESTORE_DELETED_MENU, localized_wide!("Restore &deleted file…", "Restaurar archivo elimina&do…")),
-        (RESTORE_STATUS_MENU, localized_wide!("Check res&tore status…", "Consultar estado de la resta&uración…")),
+        (
+            RESUME_EDIT_MENU,
+            localized_wide!("Resume &editing…", "&Reanudar edición…"),
+        ),
+        (
+            RESTORE_DELETED_MENU,
+            localized_wide!("Restore &deleted file…", "Restaurar archivo elimina&do…"),
+        ),
+        (
+            RESTORE_STATUS_MENU,
+            localized_wide!(
+                "Check res&tore status…",
+                "Consultar estado de la resta&uración…"
+            ),
+        ),
         (0, null()),
-        (DELETE_FILE_MENU, localized_wide!("Delete from vau&lt…", "E&liminar de la bóveda…")),
-        (DELETE_STATUS_MENU, localized_wide!("Check deletion stat&us…", "Consultar estado de la elimina&ción…")),
+        (
+            DELETE_FILE_MENU,
+            localized_wide!("Delete from vau&lt…", "E&liminar de la bóveda…"),
+        ),
+        (
+            DELETE_STATUS_MENU,
+            localized_wide!(
+                "Check deletion stat&us…",
+                "Consultar estado de la elimina&ción…"
+            ),
+        ),
         (0, null()),
-        (FILE_SHORTCUT_MENU, localized_wide!("Create file s&hortcut…", "Crear acceso directo al arc&hivo…")),
-        (APP_REQUIREMENTS_BUTTON, localized_wide!("Programs for this fil&e…", "Programas para este archi&vo…")),
-        (PROFILES_BUTTON, localized_wide!("Refresh allowed pro&grams", "Actualizar pro&gramas permitidos")),
-        (NEXT_PROFILES_BUTTON, localized_wide!("Next allowed programs page", "Página siguie&nte de programas permitidos")),
+        (
+            FILE_SHORTCUT_MENU,
+            localized_wide!(
+                "Create file s&hortcut…",
+                "Crear acceso directo al arc&hivo…"
+            ),
+        ),
+        (
+            APP_REQUIREMENTS_BUTTON,
+            localized_wide!("Programs for this fil&e…", "Programas para este archi&vo…"),
+        ),
+        (
+            PROFILES_BUTTON,
+            localized_wide!(
+                "Refresh allowed pro&grams",
+                "Actualizar pro&gramas permitidos"
+            ),
+        ),
+        (
+            NEXT_PROFILES_BUTTON,
+            localized_wide!(
+                "Next allowed programs page",
+                "Página siguie&nte de programas permitidos"
+            ),
+        ),
         (0, null()),
-        (VAULT_ACTIVITY_BUTTON, localized_wide!("Vault activit&y…", "Actividad de la b&óveda…")),
-        (UPDATE_DETAILS_MENU, localized_wide!("Release update detail&s…", "Detalles de la actuali&zación…")),
-        (ADVANCED_VAULT_OPTIONS, localized_wide!("Ad&vanced options…", "Opcione&s avanzadas…")),
+        (
+            VAULT_ACTIVITY_BUTTON,
+            localized_wide!("Vault activit&y…", "Actividad de la b&óveda…"),
+        ),
+        (
+            UPDATE_DETAILS_MENU,
+            localized_wide!("Release update detail&s…", "Detalles de la actuali&zación…"),
+        ),
+        (
+            ADVANCED_VAULT_OPTIONS,
+            localized_wide!("Ad&vanced options…", "Opcione&s avanzadas…"),
+        ),
     ]
 }
 /// Sharing and database commands, grouped under More → Sharing and databases.
 fn sharing_database_menu() -> [(u16, *const u16); 7] {
     [
-        (SHARING_RECIPIENTS_MENU, localized_wide!("&Sharing…", "&Uso compartido…")),
-        (MANAGED_REVIEW_MENU, localized_wide!("Domain administrators and policy &history…", "Administradores del dominio e &historial de directivas…")),
-        (DATABASE_MENU, localized_wide!("&Database access…", "Acceso a &bases de datos…")),
-        (SQL_SERVER_MENU, localized_wide!("SQL Server operations…", "Operaciones de S&QL Server…")),
-        (HOST_FILE_MENU, localized_wide!("&Host selected file…", "&Alojar el archivo seleccionado…")),
-        (OPEN_SHARED_MENU, localized_wide!("Open &shared file…", "Abrir archivo co&mpartido…")),
-        (BROWSE_SHARED_MENU, localized_wide!("Connect to a shared &vault…", "&Conectar a una bóveda compartida…")),
+        (
+            SHARING_RECIPIENTS_MENU,
+            localized_wide!("&Sharing…", "&Uso compartido…"),
+        ),
+        (
+            MANAGED_REVIEW_MENU,
+            localized_wide!(
+                "Domain administrators and policy &history…",
+                "Administradores del dominio e &historial de directivas…"
+            ),
+        ),
+        (
+            DATABASE_MENU,
+            localized_wide!("&Database access…", "Acceso a &bases de datos…"),
+        ),
+        (
+            SQL_SERVER_MENU,
+            localized_wide!("SQL Server operations…", "Operaciones de S&QL Server…"),
+        ),
+        (
+            HOST_FILE_MENU,
+            localized_wide!("&Host selected file…", "&Alojar el archivo seleccionado…"),
+        ),
+        (
+            OPEN_SHARED_MENU,
+            localized_wide!("Open &shared file…", "Abrir archivo co&mpartido…"),
+        ),
+        (
+            BROWSE_SHARED_MENU,
+            localized_wide!(
+                "Connect to a shared &vault…",
+                "&Conectar a una bóveda compartida…"
+            ),
+        ),
     ]
 }
 const WINDOW_WIDTH: i32 = 718;
@@ -359,7 +503,11 @@ enum Completed {
     EnrollmentNeeded(VaultId),
     RecoverySetup(u32),
     DashboardPolicyEdit(VaultId, vault_protocol::broker::restore::State),
-    ProtectedRestore(OpenReceipt, Option<RequestId>, Result<vault_protocol::broker::restore::State, &'static str>),
+    ProtectedRestore(
+        OpenReceipt,
+        Option<RequestId>,
+        Result<vault_protocol::broker::restore::State, &'static str>,
+    ),
     DatabaseRecovery(VaultId, Result<Option<u64>, &'static str>),
     UpdateDetails(UpdateReview),
     Open {
@@ -842,7 +990,12 @@ pub(super) fn run(startup: Option<Startup>) -> ExitCode {
             WS_EX_CONTROLPARENT,
             class.lpszClassName,
             w!("Mexasafe"),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN,
+            WS_OVERLAPPED
+                | WS_CAPTION
+                | WS_SYSMENU
+                | WS_MINIMIZEBOX
+                | WS_THICKFRAME
+                | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             WINDOW_WIDTH,
@@ -1216,7 +1369,8 @@ unsafe extern "system" fn window_proc(
                 (BROWSE_SHARED_MENU, 0) => open_shared_vault(window),
                 (SERVICE_STATUS_MENU, 0) => {
                     // Only a check this click starts reports its result.
-                    SERVICE_REPORT.set(REQUEST.with_borrow(Option::is_none) && !SERVICE_DIALOG.get());
+                    SERVICE_REPORT
+                        .set(REQUEST.with_borrow(Option::is_none) && !SERVICE_DIALOG.get());
                     check_service(window);
                 }
                 (SECURITY_KEYS_MENU, 0) => open_security_keys(window),
@@ -1229,7 +1383,9 @@ unsafe extern "system" fn window_proc(
                 (RESTORE_DELETED_MENU, 0) => open_restore_deleted(window),
                 (PROTECTED_RESTORE, 0) => open_protected_restore(window),
                 (id @ HOME..=SETTINGS, 0) => home::navigate(window, id),
-                (LANGUAGE | THEME | IDLE | BUSINESS | SPIKE, 0) => home::preference(window, wparam as u16),
+                (LANGUAGE | THEME | IDLE | BUSINESS | SPIKE, 0) => {
+                    home::preference(window, wparam as u16)
+                }
                 (KEYS, 0) => open_security_keys(window),
                 (SETUP, 0) if ENROLLMENT_NEEDED.get() => open_security_keys(window),
                 (SETUP, 0) => open_collection_setup(window, SetupKind::FirstFile),
@@ -1244,8 +1400,16 @@ unsafe extern "system" fn window_proc(
                 (BROWSE_BUTTON, 0) => browse(window, false),
                 (NEXT_BUTTON, 0) => browse(window, true),
                 // A protected folder locks with the vault, the same as Lock now.
-                (CANCEL_BUTTON, 0) if OPEN_MONITOR.with_borrow(|monitor| monitor.as_ref().is_some_and(|monitor|
-                    matches!(monitor.subject, OpenSubject::ProtectedFolder(..)) && monitor.can_lock)) => start_lock(window),
+                (CANCEL_BUTTON, 0)
+                    if OPEN_MONITOR.with_borrow(|monitor| {
+                        monitor.as_ref().is_some_and(|monitor| {
+                            matches!(monitor.subject, OpenSubject::ProtectedFolder(..))
+                                && monitor.can_lock
+                        })
+                    }) =>
+                {
+                    start_lock(window)
+                }
                 (CANCEL_BUTTON, 0) => control_open(window, OpenMonitorSlot::Primary),
                 (SESSION_DETAILS, 0) => show_current_session(window),
                 (CANCEL_HANDOFF_BUTTON, 0) => control_open(window, OpenMonitorSlot::Handoff),
@@ -1268,7 +1432,14 @@ unsafe extern "system" fn window_proc(
                 (METADATA_LIST, code) if code == LBN_SELCHANGE as u16 => select_metadata(window),
                 (VAULT_FIELD, code) if code == EN_CHANGE as u16 => {
                     home::selection_changed(window);
-                    set_label(window, VAULT_SUBTITLE, home::tr("Single files, imports and other vaults.", "Archivos, importaciones y otras bóvedas."));
+                    set_label(
+                        window,
+                        VAULT_SUBTITLE,
+                        home::tr(
+                            "Single files, imports and other vaults.",
+                            "Archivos, importaciones y otras bóvedas.",
+                        ),
+                    );
                     reset_browse(window);
                     change_resource(window);
                 }
@@ -1340,7 +1511,9 @@ unsafe extern "system" fn window_proc(
                 info.ptMinTrackSize.x = WINDOW_WIDTH;
                 info.ptMinTrackSize.y = if SERVICE_PAGE.with_borrow(Option::is_some) {
                     SERVICE_HEIGHT
-                } else { vault_window_height() };
+                } else {
+                    vault_window_height()
+                };
             }
             0
         }
@@ -1418,9 +1591,7 @@ fn attach_menu(window: HWND) -> bool {
         // parked areas, move to the More submenu with their handlers intact.
         let appended = release_menu()
             .iter()
-            .all(|&(id, label)| {
-                AppendMenuW(files, MF_STRING, usize::from(id), label) != 0
-            })
+            .all(|&(id, label)| AppendMenuW(files, MF_STRING, usize::from(id), label) != 0)
             && more_menu().iter().all(|&(id, label)| {
                 let flags = if id == 0 { MF_SEPARATOR } else { MF_STRING };
                 AppendMenuW(more, flags, usize::from(id), label) != 0
@@ -1434,24 +1605,50 @@ fn attach_menu(window: HWND) -> bool {
                 more,
                 MF_POPUP,
                 sharing as usize,
-                if home::spanish() { w!("Herramientas de &empresa") } else { w!("&Business tools") },
+                if home::spanish() {
+                    w!("Herramientas de &empresa")
+                } else {
+                    w!("&Business tools")
+                },
             ) != 0
             && AppendMenuW(
                 more,
                 MF_STRING | MF_GRAYED,
                 usize::from(WORKSPACE_HANDOFF_MENU),
-                localized_wide!("&Open active file in another program…", "Abrir archivo activo en &otro programa…"),
+                localized_wide!(
+                    "&Open active file in another program…",
+                    "Abrir archivo activo en &otro programa…"
+                ),
             ) != 0;
         if !appended
             || AppendMenuW(files, MF_SEPARATOR, 0, null()) == 0
-            || AppendMenuW(files, MF_POPUP, more as usize, if home::spanish() { w!("&Más") } else { w!("&More") }) == 0
+            || AppendMenuW(
+                files,
+                MF_POPUP,
+                more as usize,
+                if home::spanish() {
+                    w!("&Más")
+                } else {
+                    w!("&More")
+                },
+            ) == 0
         {
             DestroyMenu(more);
             DestroyMenu(files);
             DestroyMenu(menu);
             return false;
         }
-        if AppendMenuW(menu, MF_POPUP, files as usize, if home::spanish() { w!("&Administrar bóveda") } else { w!("&Manage vault") }) == 0 {
+        if AppendMenuW(
+            menu,
+            MF_POPUP,
+            files as usize,
+            if home::spanish() {
+                w!("&Administrar bóveda")
+            } else {
+                w!("&Manage vault")
+            },
+        ) == 0
+        {
             DestroyMenu(files);
             DestroyMenu(menu);
             return false;
@@ -1462,9 +1659,22 @@ fn attach_menu(window: HWND) -> bool {
                 help,
                 MF_STRING,
                 usize::from(ABOUT_MENU),
-                if home::spanish() { w!("&Acerca de Mexasafe…") } else { w!("&About Mexasafe…") },
+                if home::spanish() {
+                    w!("&Acerca de Mexasafe…")
+                } else {
+                    w!("&About Mexasafe…")
+                },
             ) == 0
-            || AppendMenuW(menu, MF_POPUP, help as usize, if home::spanish() { w!("A&yuda") } else { w!("&Help") }) == 0
+            || AppendMenuW(
+                menu,
+                MF_POPUP,
+                help as usize,
+                if home::spanish() {
+                    w!("A&yuda")
+                } else {
+                    w!("&Help")
+                },
+            ) == 0
         {
             if !help.is_null() {
                 DestroyMenu(help);
@@ -1495,35 +1705,167 @@ fn build_controls(window: HWND, instance: HINSTANCE) -> bool {
     // Long paths wrap; the scroll bar appears only when the list overflows.
     let read_only = WS_TABSTOP | WS_BORDER | (ES_READONLY | ES_MULTILINE) as u32;
     let controls = [
-        (w!("STATIC"), w!("Vault locked"), SS_NOPREFIX, DASHBOARD_LOCK_STATE, [28, 15, 411, 42]),
-        (w!("BUTTON"), w!("Unlock"), WS_TABSTOP | BS_OWNERDRAW as u32, DASHBOARD_UNLOCK, [448, 20, 126, 36]),
-        (w!("BUTTON"), w!("Lock now"), WS_TABSTOP, DASHBOARD_LOCK, [582, 20, 102, 36]),
+        (
+            w!("STATIC"),
+            w!("Vault locked"),
+            SS_NOPREFIX,
+            DASHBOARD_LOCK_STATE,
+            [28, 15, 411, 42],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Unlock"),
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+            DASHBOARD_UNLOCK,
+            [448, 20, 126, 36],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Lock now"),
+            WS_TABSTOP,
+            DASHBOARD_LOCK,
+            [582, 20, 102, 36],
+        ),
         (w!("BUTTON"), w!(""), WS_TABSTOP, HOME, [28, 74, 116, 34]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, FOLDERS, [151, 74, 121, 34]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, RECOVERY, [279, 74, 133, 34]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, BACKUPS, [419, 74, 126, 34]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, SETTINGS, [552, 74, 132, 34]),
-        (w!("STATIC"), w!("Protected folders"), SS_NOPREFIX, DASHBOARD_FOLDERS_LABEL, [28, 133, 435, 28]),
-        (w!("BUTTON"), w!("Manage folders…"), WS_TABSTOP, DASHBOARD_EDIT_FOLDERS, [488, 125, 196, 32]),
-        (w!("EDIT"), w!(""), read_only, DASHBOARD_FOLDERS, [28, 166, 656, 84]),
-        (w!("STATIC"), w!("Allowed programs"), SS_NOPREFIX, DASHBOARD_PROGRAMS_LABEL, [28, 271, 435, 28]),
-        (w!("BUTTON"), w!("Manage programs…"), WS_TABSTOP, DASHBOARD_EDIT_PROGRAMS, [488, 263, 196, 32]),
-        (w!("EDIT"), w!(""), read_only, DASHBOARD_PROGRAMS, [28, 304, 656, 86]),
-        (w!("BUTTON"), w!("Stop protecting a folder…"), WS_TABSTOP | WS_DISABLED, DASHBOARD_STOP, [28, 400, 252, 32]),
-        (w!("STATIC"), w!(""), SS_NOPREFIX, HEALTH, [28, 267, 650, 100]),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            FOLDERS,
+            [151, 74, 121, 34],
+        ),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            RECOVERY,
+            [279, 74, 133, 34],
+        ),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            BACKUPS,
+            [419, 74, 126, 34],
+        ),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            SETTINGS,
+            [552, 74, 132, 34],
+        ),
+        (
+            w!("STATIC"),
+            w!("Protected folders"),
+            SS_NOPREFIX,
+            DASHBOARD_FOLDERS_LABEL,
+            [28, 133, 435, 28],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Manage folders…"),
+            WS_TABSTOP,
+            DASHBOARD_EDIT_FOLDERS,
+            [488, 125, 196, 32],
+        ),
+        (
+            w!("EDIT"),
+            w!(""),
+            read_only,
+            DASHBOARD_FOLDERS,
+            [28, 166, 656, 84],
+        ),
+        (
+            w!("STATIC"),
+            w!("Allowed programs"),
+            SS_NOPREFIX,
+            DASHBOARD_PROGRAMS_LABEL,
+            [28, 271, 435, 28],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Manage programs…"),
+            WS_TABSTOP,
+            DASHBOARD_EDIT_PROGRAMS,
+            [488, 263, 196, 32],
+        ),
+        (
+            w!("EDIT"),
+            w!(""),
+            read_only,
+            DASHBOARD_PROGRAMS,
+            [28, 304, 656, 86],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Stop protecting a folder…"),
+            WS_TABSTOP | WS_DISABLED,
+            DASHBOARD_STOP,
+            [28, 400, 252, 32],
+        ),
+        (
+            w!("STATIC"),
+            w!(""),
+            SS_NOPREFIX,
+            HEALTH,
+            [28, 267, 650, 100],
+        ),
         (w!("STATIC"), w!(""), SS_NOPREFIX, HELP, [28, 140, 650, 109]),
-        (w!("BUTTON"), w!("Restore an earlier version…"), WS_TABSTOP, PROTECTED_RESTORE, [28, 382, 210, 36]),
-        (w!("BUTTON"), w!("Back up vault…"), WS_TABSTOP, DASHBOARD_BACKUP, [250, 382, 206, 36]),
-        (w!("BUTTON"), w!("Recovery options…"), WS_TABSTOP, DASHBOARD_RECOVERY, [250, 382, 206, 36]),
-        (w!("BUTTON"), w!("More…"), WS_TABSTOP, DASHBOARD_MORE, [460, 382, 218, 36]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, LANGUAGE, [28, 255, 206, 34]),
+        (
+            w!("BUTTON"),
+            w!("Restore an earlier version…"),
+            WS_TABSTOP,
+            PROTECTED_RESTORE,
+            [28, 382, 210, 36],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Back up vault…"),
+            WS_TABSTOP,
+            DASHBOARD_BACKUP,
+            [250, 382, 206, 36],
+        ),
+        (
+            w!("BUTTON"),
+            w!("Recovery options…"),
+            WS_TABSTOP,
+            DASHBOARD_RECOVERY,
+            [250, 382, 206, 36],
+        ),
+        (
+            w!("BUTTON"),
+            w!("More…"),
+            WS_TABSTOP,
+            DASHBOARD_MORE,
+            [460, 382, 218, 36],
+        ),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            LANGUAGE,
+            [28, 255, 206, 34],
+        ),
         (w!("BUTTON"), w!(""), WS_TABSTOP, THEME, [244, 255, 206, 34]),
         (w!("BUTTON"), w!(""), WS_TABSTOP, IDLE, [460, 255, 218, 34]),
         (w!("BUTTON"), w!(""), WS_TABSTOP, KEYS, [28, 308, 206, 34]),
         (w!("BUTTON"), w!(""), WS_TABSTOP, SPIKE, [460, 308, 218, 34]),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, BUSINESS, [244, 308, 206, 34]),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP,
+            BUSINESS,
+            [244, 308, 206, 34],
+        ),
         (w!("BUTTON"), w!(""), WS_TABSTOP, SETUP, [28, 382, 206, 36]),
-        (w!("STATIC"), w!(""), SS_NOPREFIX, DASHBOARD_STATUS, [28, 440, 656, 68]),
+        (
+            w!("STATIC"),
+            w!(""),
+            SS_NOPREFIX,
+            DASHBOARD_STATUS,
+            [28, 440, 656, 68],
+        ),
         (
             w!("STATIC"),
             w!(""),
@@ -1533,7 +1875,10 @@ fn build_controls(window: HWND, instance: HINSTANCE) -> bool {
         ),
         (
             w!("STATIC"),
-            localized_wide!("Single files, imports and other vaults.", "Archivos, importaciones y otras bóvedas."),
+            localized_wide!(
+                "Single files, imports and other vaults.",
+                "Archivos, importaciones y otras bóvedas."
+            ),
             SS_NOPREFIX,
             VAULT_SUBTITLE,
             [28, 55, 345, 22],
@@ -1939,8 +2284,17 @@ fn build_controls(window: HWND, instance: HINSTANCE) -> bool {
                 return false;
             }
             let font = appearance::font(
-                matches!(id, SERVICE_HEADING | VAULT_HEADING | LOCKED_HEADING | DASHBOARD_LOCK_STATE),
-                matches!(id, SERVICE_LOCKED | EXPORT_HEADING | DASHBOARD_FOLDERS_LABEL | DASHBOARD_PROGRAMS_LABEL),
+                matches!(
+                    id,
+                    SERVICE_HEADING | VAULT_HEADING | LOCKED_HEADING | DASHBOARD_LOCK_STATE
+                ),
+                matches!(
+                    id,
+                    SERVICE_LOCKED
+                        | EXPORT_HEADING
+                        | DASHBOARD_FOLDERS_LABEL
+                        | DASHBOARD_PROGRAMS_LABEL
+                ),
             );
             SendMessageW(child, WM_SETFONT, font as WPARAM, 1);
             if id == RESOURCE_LIST {
@@ -2088,7 +2442,10 @@ fn choose_edit_source(window: HWND) {
 
 fn submit(window: HWND, mode: Mode, resume_checkpoint: bool) {
     let Some(vault) = read_id(window, VAULT_FIELD) else {
-        status(window, "Enter the vault ID: 32 characters, digits 0–9 and letters a–f.");
+        status(
+            window,
+            "Enter the vault ID: 32 characters, digits 0–9 and letters a–f.",
+        );
         return;
     };
     let Some(resource) = read_id(window, RESOURCE_FIELD) else {
@@ -2101,10 +2458,7 @@ fn submit(window: HWND, mode: Mode, resume_checkpoint: bool) {
     let vault = VaultId(vault);
     let resource = ResourceId(resource);
     let Some(entry) = selected_profile(window, (vault, resource)) else {
-        status(
-            window,
-            "Choose an approved program for the selected file.",
-        );
+        status(window, "Choose an approved program for the selected file.");
         return;
     };
     let metadata = metadata_mode(window);
@@ -2174,7 +2528,9 @@ fn ready_assigned_folders(
     ready: &[vault_protocol::broker::catalog::Entry],
     assigned: &[[u8; 16]],
 ) -> Vec<[u8; 16]> {
-    ready.iter().map(|entry| entry.id)
+    ready
+        .iter()
+        .map(|entry| entry.id)
         .filter(|id| assigned.is_empty() || assigned.contains(id))
         .collect()
 }
@@ -2396,11 +2752,29 @@ fn show_explorer_setup(window: HWND, vault: VaultId) {
     let choice = dialogs::action_cards(
         window,
         localized_wide!("Mexasafe · Folder setup", "Mexasafe · Configurar carpeta"),
-        localized_wide!("Add files or folders to Mexasafe", "Agregar archivos o carpetas a Mexasafe"),
-        home::tr("Set up the dedicated Mexasafe folder or protect an existing folder.", "Configura la carpeta de Mexasafe o protege una carpeta existente."),
+        localized_wide!(
+            "Add files or folders to Mexasafe",
+            "Agregar archivos o carpetas a Mexasafe"
+        ),
+        home::tr(
+            "Set up the dedicated Mexasafe folder or protect an existing folder.",
+            "Configura la carpeta de Mexasafe o protege una carpeta existente.",
+        ),
         &[
-            dialogs::task_button(FIRST_FILE, localized_wide!("Set up the Mexasafe folder", "Configurar la carpeta Mexasafe")),
-            dialogs::task_button(EXISTING_FOLDER, localized_wide!("Protect an existing folder", "Proteger una carpeta existente")),
+            dialogs::task_button(
+                FIRST_FILE,
+                localized_wide!(
+                    "Set up the Mexasafe folder",
+                    "Configurar la carpeta Mexasafe"
+                ),
+            ),
+            dialogs::task_button(
+                EXISTING_FOLDER,
+                localized_wide!(
+                    "Protect an existing folder",
+                    "Proteger una carpeta existente"
+                ),
+            ),
         ],
     );
     if read_id(window, VAULT_FIELD).map(VaultId) != Some(vault) {
@@ -2415,13 +2789,20 @@ fn show_explorer_setup(window: HWND, vault: VaultId) {
 }
 
 fn list_setup_collections(window: HWND, request: SetupRequest, entry: CollectionSetupEntry) {
-    run_request(window, crate::window::home::tr("Checking assigned folders…", "Consultando carpetas asignadas…"), move || {
-        vault_cli::request_setup_collections(request).map(|page| Completed::SetupCollections {
-            request,
-            page,
-            entry,
-        })
-    });
+    run_request(
+        window,
+        crate::window::home::tr(
+            "Checking assigned folders…",
+            "Consultando carpetas asignadas…",
+        ),
+        move || {
+            vault_cli::request_setup_collections(request).map(|page| Completed::SetupCollections {
+                request,
+                page,
+                entry,
+            })
+        },
+    );
 }
 
 fn show_setup_collections(
@@ -2433,24 +2814,54 @@ fn show_setup_collections(
     let (heading, description, empty) = match request.kind {
         SetupKind::ReadyDedicatedFolders => return,
         SetupKind::FirstFile => (
-            localized_wide!("Set up the Mexasafe folder", "Configurar la carpeta Mexasafe"),
-            localized_wide!("Choose a folder assigned to you. You will need its offline recovery package and separate unlock key.", "Elige una carpeta asignada. Necesitarás el paquete de recuperación sin conexión y la clave por separado."),
-            crate::window::home::tr("No Mexasafe folder setup is assigned to this account for the selected vault.", "Esta cuenta no tiene carpetas asignadas en la bóveda seleccionada."),
+            localized_wide!(
+                "Set up the Mexasafe folder",
+                "Configurar la carpeta Mexasafe"
+            ),
+            localized_wide!(
+                "Choose a folder assigned to you. You will need its offline recovery package and separate unlock key.",
+                "Elige una carpeta asignada. Necesitarás el paquete de recuperación sin conexión y la clave por separado."
+            ),
+            crate::window::home::tr(
+                "No Mexasafe folder setup is assigned to this account for the selected vault.",
+                "Esta cuenta no tiene carpetas asignadas en la bóveda seleccionada.",
+            ),
         ),
         SetupKind::FolderMigration => (
-            localized_wide!("Protect an existing folder", "Proteger una carpeta existente"),
-            localized_wide!("Choose an assigned folder. Mexasafe imports all of its files and subfolders, whatever their type.", "Elige una carpeta asignada. Mexasafe importa todos sus archivos y subcarpetas, sin importar el tipo."),
-            home::tr("No existing folders are assigned to this account for protection in this vault.", "Esta cuenta no tiene carpetas existentes asignadas para proteger en esta bóveda."),
+            localized_wide!(
+                "Protect an existing folder",
+                "Proteger una carpeta existente"
+            ),
+            localized_wide!(
+                "Choose an assigned folder. Mexasafe imports all of its files and subfolders, whatever their type.",
+                "Elige una carpeta asignada. Mexasafe importa todos sus archivos y subcarpetas, sin importar el tipo."
+            ),
+            home::tr(
+                "No existing folders are assigned to this account for protection in this vault.",
+                "Esta cuenta no tiene carpetas existentes asignadas para proteger en esta bóveda.",
+            ),
         ),
         SetupKind::PendingFolderMigrations => (
             localized_wide!("Protect another folder", "Proteger otra carpeta"),
-            localized_wide!("Choose an assigned folder with an unfinished or new import.", "Elige una carpeta asignada para iniciar o reanudar la importación."),
-            home::tr("There are no other folder imports assigned to this account for the selected vault.", "Esta cuenta no tiene otras carpetas pendientes de importar en la bóveda seleccionada."),
+            localized_wide!(
+                "Choose an assigned folder with an unfinished or new import.",
+                "Elige una carpeta asignada para iniciar o reanudar la importación."
+            ),
+            home::tr(
+                "There are no other folder imports assigned to this account for the selected vault.",
+                "Esta cuenta no tiene otras carpetas pendientes de importar en la bóveda seleccionada.",
+            ),
         ),
         SetupKind::ImportedFolders => (
             localized_wide!("Open an imported folder", "Abrir una carpeta importada"),
-            localized_wide!("Select the protected folder to open in File Explorer.", "Elige la carpeta protegida para abrirla en el Explorador."),
-            home::tr("There are no verified imported folders assigned to this account for the selected vault.", "Esta cuenta no tiene carpetas importadas y verificadas en la bóveda seleccionada."),
+            localized_wide!(
+                "Select the protected folder to open in File Explorer.",
+                "Elige la carpeta protegida para abrirla en el Explorador."
+            ),
+            home::tr(
+                "There are no verified imported folders assigned to this account for the selected vault.",
+                "Esta cuenta no tiene carpetas importadas y verificadas en la bóveda seleccionada.",
+            ),
         ),
     };
     if page.entries.is_empty() {
@@ -2567,7 +2978,10 @@ fn open_file_copy_for(window: HWND, destination: file_copy::Destination, offers_
     match file_copy::prepare(window, offers_folder) {
         Ok(Some(selection)) => run_request(
             window,
-            home::tr("Preparing the copy request. Review the hardware-key prompt when it appears.", "Preparando la solicitud de copia. Revisa la solicitud de la llave cuando aparezca."),
+            home::tr(
+                "Preparing the copy request. Review the hardware-key prompt when it appears.",
+                "Preparando la solicitud de copia. Revisa la solicitud de la llave cuando aparezca.",
+            ),
             move || {
                 Ok(Completed::FileCopies(file_copy::submit(
                     destination,
@@ -2588,15 +3002,18 @@ fn queue_folder_handoff(window: HWND, handoff: PendingFolderHandoff) {
         status(
             window,
             match handoff.kind {
-                FolderHandoff::Import => {
-                    home::tr("In Mexasafe, select a file in More options, then choose Import files again.", "En Mexasafe, selecciona un archivo en Más opciones y vuelve a elegir Importar archivos.")
-                }
-                FolderHandoff::AppReview => {
-                    home::tr("In Mexasafe, open Folders, programs and choose Request app approval again.", "En Mexasafe, abre Carpetas y programas y vuelve a elegir Solicitar autorización para un programa.")
-                }
-                FolderHandoff::ManageVault => {
-                    home::tr("In Mexasafe, open Folders, programs again.", "En Mexasafe, vuelve a abrir Carpetas y programas.")
-                }
+                FolderHandoff::Import => home::tr(
+                    "In Mexasafe, select a file in More options, then choose Import files again.",
+                    "En Mexasafe, selecciona un archivo en Más opciones y vuelve a elegir Importar archivos.",
+                ),
+                FolderHandoff::AppReview => home::tr(
+                    "In Mexasafe, open Folders, programs and choose Request app approval again.",
+                    "En Mexasafe, abre Carpetas y programas y vuelve a elegir Solicitar autorización para un programa.",
+                ),
+                FolderHandoff::ManageVault => home::tr(
+                    "In Mexasafe, open Folders, programs again.",
+                    "En Mexasafe, vuelve a abrir Carpetas y programas.",
+                ),
             },
         );
     }
@@ -2652,7 +3069,10 @@ fn poll_folder_handoff(window: HWND) {
                 };
                 run_request(
                     window,
-                    home::tr("Checking the selected file for app review…", "Revisando el archivo seleccionado para autorizar el programa…"),
+                    home::tr(
+                        "Checking the selected file for app review…",
+                        "Revisando el archivo seleccionado para autorizar el programa…",
+                    ),
                     move || {
                         request_profiles(request)?;
                         Ok(Completed::AppReviewReady(request))
@@ -2681,7 +3101,10 @@ fn open_copy_status(window: HWND) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
         status(
             window,
-            home::tr("Select the vault associated with the import receipt.", "Selecciona la bóveda del comprobante de importación."),
+            home::tr(
+                "Select the vault associated with the import receipt.",
+                "Selecciona la bóveda del comprobante de importación.",
+            ),
         );
         return;
     };
@@ -3068,12 +3491,19 @@ fn open_sharing(window: HWND, show_named_recipients: bool) {
     ) {
         Ok(Some(sharing::Selection::Share(request))) => submit_share(window, request, None),
         Ok(Some(sharing::Selection::UnlockHostingFolder { vault, collection })) => {
-            run_request(window, home::tr("Requesting security key approval…", "Solicitando aprobación con tu llave…"), move || {
-                Ok(Completed::Open {
-                    receipt: vault_cli::unlock_protected_folder(vault, collection)?,
-                    subject: OpenSubject::ProtectedFolder(vault),
-                })
-            });
+            run_request(
+                window,
+                home::tr(
+                    "Requesting security key approval…",
+                    "Solicitando aprobación con tu llave…",
+                ),
+                move || {
+                    Ok(Completed::Open {
+                        receipt: vault_cli::unlock_protected_folder(vault, collection)?,
+                        subject: OpenSubject::ProtectedFolder(vault),
+                    })
+                },
+            );
         }
         Ok(None) => {}
         Err(sharing::NEEDS_FILE) => ask_for_file(window, "Sharing"),
@@ -3263,12 +3693,16 @@ fn open_security_keys(window: HWND) {
         return;
     }
     if let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) {
-        run_request(window, crate::window::home::tr("Checking your security key…", "Verificando tu llave…"), move || {
-            Ok(Completed::KeyMonitoring(
-                vault,
-                association_requests::monitoring(vault),
-            ))
-        });
+        run_request(
+            window,
+            crate::window::home::tr("Checking your security key…", "Verificando tu llave…"),
+            move || {
+                Ok(Completed::KeyMonitoring(
+                    vault,
+                    association_requests::monitoring(vault),
+                ))
+            },
+        );
     } else {
         show_security_keys(window, None, None);
     }
@@ -3289,15 +3723,20 @@ fn show_security_keys(
 fn submit_security_key_action(window: HWND, action: enrollment::Action) {
     match action {
         enrollment::Action::ChooseVault => choose_vault(window, None, VaultChoice::SecurityKeys),
-        enrollment::Action::Enroll(vault) => {
-            run_request(window, crate::window::home::tr("Preparing security key setup…", "Preparando el registro de tu llave…"), move || {
+        enrollment::Action::Enroll(vault) => run_request(
+            window,
+            crate::window::home::tr(
+                "Preparing security key setup…",
+                "Preparando el registro de tu llave…",
+            ),
+            move || {
                 enrollment_requests::enroll(vault, || {}).map(|receipt| Completed::Enrollment {
                     receipt,
                     vault: Some(vault),
                     local_setup: true,
                 })
-            })
-        }
+            },
+        ),
         enrollment::Action::SelectDevice { vault, assisted } => select_connected_key(
             window,
             KeyAssociationScope {
@@ -3416,20 +3855,27 @@ fn select_migration_source(window: HWND, folder: FolderLaunch, review_inventory:
 }
 
 fn scan_migration_source(window: HWND, folder: FolderLaunch, source: String) {
-    run_request(window, crate::window::home::tr("Scanning the source folder…", "Analizando la carpeta de origen…"), move || {
-        let review = match inventory_requests::inspect_detailed(&source, false) {
-            Ok((summary, _)) => MigrationReview::Inventory {
-                source,
-                summary,
-                permissions: None,
-            },
-            Err(error) => MigrationReview::InventoryBlocked {
-                source,
-                reason: error.blocker_details().ok_or_else(|| error.message())?,
-            },
-        };
-        Ok(Completed::MigrationReview { folder, review })
-    });
+    run_request(
+        window,
+        crate::window::home::tr(
+            "Scanning the source folder…",
+            "Analizando la carpeta de origen…",
+        ),
+        move || {
+            let review = match inventory_requests::inspect_detailed(&source, false) {
+                Ok((summary, _)) => MigrationReview::Inventory {
+                    source,
+                    summary,
+                    permissions: None,
+                },
+                Err(error) => MigrationReview::InventoryBlocked {
+                    source,
+                    reason: error.blocker_details().ok_or_else(|| error.message())?,
+                },
+            };
+            Ok(Completed::MigrationReview { folder, review })
+        },
+    );
 }
 
 fn review_migration_permissions(
@@ -3440,7 +3886,10 @@ fn review_migration_permissions(
 ) {
     run_request(
         window,
-        crate::window::home::tr("Checking the source inventory and Windows permissions…", "Revisando el inventario y los permisos de Windows…"),
+        crate::window::home::tr(
+            "Checking the source inventory and Windows permissions…",
+            "Revisando el inventario y los permisos de Windows…",
+        ),
         move || {
             let (current, report) = match inventory_requests::inspect_detailed(&source, true) {
                 Ok(review) => review,
@@ -3459,14 +3908,18 @@ fn review_migration_permissions(
                     folder,
                     review: MigrationReview::InventoryBlocked {
                         source,
-                        reason:
-                            crate::window::home::tr("The source changed since the inventory scan. Review the folder again.", "El origen cambió tras el análisis. Revisa de nuevo la carpeta.")
-                                .to_owned(),
+                        reason: crate::window::home::tr(
+                            "The source changed since the inventory scan. Review the folder again.",
+                            "El origen cambió tras el análisis. Revisa de nuevo la carpeta.",
+                        )
+                        .to_owned(),
                     },
                 });
             }
-            let report =
-                report.ok_or(crate::window::home::tr("The Mexasafe service did not supply a permission report.", "El servicio de Mexasafe no entregó el informe de permisos."))?;
+            let report = report.ok_or(crate::window::home::tr(
+                "The Mexasafe service did not supply a permission report.",
+                "El servicio de Mexasafe no entregó el informe de permisos.",
+            ))?;
             Ok(Completed::MigrationReview {
                 folder,
                 review: MigrationReview::Inventory {
@@ -3494,10 +3947,16 @@ fn submit_migration(window: HWND, folder: FolderLaunch, source: String, reviewed
     let (progress, updates) = mpsc::sync_channel(1);
     run_request(
         window,
-        crate::window::home::tr("Waiting for folder migration approval. Originals remain in place.", "Falta autorizar la migración. Los originales siguen en su lugar."),
+        crate::window::home::tr(
+            "Waiting for folder migration approval. Originals remain in place.",
+            "Falta autorizar la migración. Los originales siguen en su lugar.",
+        ),
         move || {
             let FolderLaunchScope::Migrated { collection, anchor } = folder.scope else {
-                return Err(crate::window::home::tr("Choose a folder to import.", "Elige una carpeta para importar."));
+                return Err(crate::window::home::tr(
+                    "Choose a folder to import.",
+                    "Elige una carpeta para importar.",
+                ));
             };
             let material = files.read()?;
             let state = start_folder(
@@ -3598,7 +4057,10 @@ fn show_migration_review(
             source.append_inventory(&mut inventory);
             if inventory.is_empty() {
                 if let Some(path) = &source.submitted_path {
-                    inventory.push_str(crate::window::home::tr("Original source folder\n", "Carpeta de origen\n"));
+                    inventory.push_str(crate::window::home::tr(
+                        "Original source folder\n",
+                        "Carpeta de origen\n",
+                    ));
                     inventory.push_str(path);
                 } else {
                     inventory.push_str(
@@ -3633,16 +4095,30 @@ fn show_migration_review(
             };
             source.append_inventory(&mut text);
             let action = if source.review_failed() {
-                text.push_str(crate::window::home::tr("\n\nReview the original source folder again to resume.", "\n\nVuelve a revisar la carpeta de origen para continuar."));
+                text.push_str(crate::window::home::tr(
+                    "\n\nReview the original source folder again to resume.",
+                    "\n\nVuelve a revisar la carpeta de origen para continuar.",
+                ));
                 MigrationAction::Close
             } else {
                 MigrationAction::Resume
             };
-            (localized_wide!("Resume folder migration", "Reanudar migración"), text, action)
+            (
+                localized_wide!("Resume folder migration", "Reanudar migración"),
+                text,
+                action,
+            )
         }
         MigrationReview::Unconfirmed => (
-            localized_wide!("Migration status unconfirmed", "Estado de migración sin confirmar"),
-            crate::window::home::tr("Check the migration status again before retrying.", "Consulta el estado de la migración antes de reintentar.").into(),
+            localized_wide!(
+                "Migration status unconfirmed",
+                "Estado de migración sin confirmar"
+            ),
+            crate::window::home::tr(
+                "Check the migration status again before retrying.",
+                "Consulta el estado de la migración antes de reintentar.",
+            )
+            .into(),
             MigrationAction::Close,
         ),
     };
@@ -3662,7 +4138,10 @@ fn show_migration_review(
         {
             Some(localized_wide!("Finish publishing", "Terminar publicación"))
         }
-        MigrationAction::Resume => Some(localized_wide!("Resume verification", "Reanudar verificación")),
+        MigrationAction::Resume => Some(localized_wide!(
+            "Resume verification",
+            "Reanudar verificación"
+        )),
         MigrationAction::Close
         | MigrationAction::AnotherFolder
         | MigrationAction::Start
@@ -3682,10 +4161,13 @@ fn show_migration_review(
         });
     }
     let source_action = match review {
-        MigrationReview::Resume { source, .. } if source.review_failed() => {
-            Some(localized_wide!("Choose original source folder", "Elegir carpeta de origen"))
+        MigrationReview::Resume { source, .. } if source.review_failed() => Some(localized_wide!(
+            "Choose original source folder",
+            "Elegir carpeta de origen"
+        )),
+        MigrationReview::Resume { .. } => {
+            Some(localized_wide!("Review items", "Revisar elementos"))
         }
-        MigrationReview::Resume { .. } => Some(localized_wide!("Review items", "Revisar elementos")),
         _ => None,
     };
     if let Some(label) = source_action {
@@ -3693,7 +4175,10 @@ fn show_migration_review(
     }
     let originals_footer = match review {
         MigrationReview::Resume { .. } => {
-            localized_wide!("Original files remain in place, outside vault protection.", "Los archivos originales siguen en su lugar, fuera de la protección de la bóveda.")
+            localized_wide!(
+                "Original files remain in place, outside vault protection.",
+                "Los archivos originales siguen en su lugar, fuera de la protección de la bóveda."
+            )
         }
         _ => null(),
     };
@@ -3702,7 +4187,10 @@ fn show_migration_review(
         hwndParent: window,
         dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
-        pszWindowTitle: localized_wide!("Mexasafe · Folder migration", "Mexasafe · Migración de carpeta"),
+        pszWindowTitle: localized_wide!(
+            "Mexasafe · Folder migration",
+            "Mexasafe · Migración de carpeta"
+        ),
         pszMainInstruction: heading,
         pszContent: content.as_ptr(),
         cButtons: buttons.len() as u32,
@@ -3726,7 +4214,10 @@ fn show_migration_review(
     // SAFETY: The modal dialog borrows live configuration, button and UTF-16 buffers.
     let result = unsafe { TaskDialogIndirect(&dialog, &mut choice, null_mut(), null_mut()) };
     if result < 0 {
-        return Err(crate::window::home::tr("Could not display the migration review.", "No se pudo mostrar la revisión de la migración."));
+        return Err(crate::window::home::tr(
+            "Could not display the migration review.",
+            "No se pudo mostrar la revisión de la migración.",
+        ));
     }
     Ok(match choice {
         CONTINUE => action,
@@ -3752,10 +4243,16 @@ fn review_migration_source(window: HWND, folder: FolderLaunch, mut review: Migra
     };
     run_request(
         window,
-        crate::window::home::tr("Checking the current source folder inventory…", "Revisando el inventario actual de la carpeta…"),
+        crate::window::home::tr(
+            "Checking the current source folder inventory…",
+            "Revisando el inventario actual de la carpeta…",
+        ),
         move || {
             let FolderLaunchScope::Migrated { collection, anchor } = &folder.scope else {
-                return Err(crate::window::home::tr("Choose an imported folder to review its original files.", "Elige una carpeta importada para revisar los originales."));
+                return Err(crate::window::home::tr(
+                    "Choose an imported folder to review its original files.",
+                    "Elige una carpeta importada para revisar los originales.",
+                ));
             };
             let inventory = review_folder_inventory(folder.vault, *collection, &path);
             let scan = Some((path, inventory));
@@ -3765,7 +4262,12 @@ fn review_migration_source(window: HWND, folder: FolderLaunch, mut review: Migra
                     source.scan = scan;
                 }
                 MigrationReview::Resume { source, .. } => source.scan = scan,
-                _ => return Err(crate::window::home::tr("Source review is unavailable.", "No se puede revisar el origen.")),
+                _ => {
+                    return Err(crate::window::home::tr(
+                        "Source review is unavailable.",
+                        "No se puede revisar el origen.",
+                    ));
+                }
             }
             Ok(Completed::MigrationReview { folder, review })
         },
@@ -3823,7 +4325,10 @@ fn show_workspace_handoff(
     page: profiles::WorkspaceHandoffPage,
 ) {
     if !active_handoff_source().is_some_and(|(active, _)| active == source) {
-        status(window, "The file was closed before another program was chosen.");
+        status(
+            window,
+            "The file was closed before another program was chosen.",
+        );
         return;
     }
     if page.apps.entries.is_empty() {
@@ -3884,19 +4389,28 @@ fn ask_for_file(window: HWND, action: &str) {
     }
     status(
         window,
-        &localized_format!("Select a file in the list, then choose {action} again. Unlock files… lists this vault's files.", "Selecciona un archivo en la lista y vuelve a elegir {action}. Abre la lista con Abrir archivos…"),
+        &localized_format!(
+            "Select a file in the list, then choose {action} again. Unlock files… lists this vault's files.",
+            "Selecciona un archivo en la lista y vuelve a elegir {action}. Abre la lista con Abrir archivos…"
+        ),
     );
 }
 
 fn create_file_shortcut(window: HWND) {
     let Some((vault, resource)) = resource_scope(window) else {
-        ask_for_file(window, home::tr("Create file shortcut", "Crear acceso directo"));
+        ask_for_file(
+            window,
+            home::tr("Create file shortcut", "Crear acceso directo"),
+        );
         return;
     };
     match dialogs::select_shortcut_path(window) {
         Ok(Some(path)) => run_request(
             window,
-            home::tr("Checking access before creating the shortcut…", "Verificando el acceso antes de crear el acceso directo…"),
+            home::tr(
+                "Checking access before creating the shortcut…",
+                "Verificando el acceso antes de crear el acceso directo…",
+            ),
             move || {
                 write_protected_file(vault, resource, &path)?;
                 Ok(Completed::FileShortcut(path))
@@ -3913,11 +4427,18 @@ fn create_mexasafe_folder(window: HWND) {
     };
     match dialogs::select_mexasafe_folder_location(window) {
         Ok(Some(path)) if read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) => {
-            run_request(window, home::tr("Creating your Mexasafe shortcut…", "Creando el acceso directo a Mexasafe…"), move || {
-                vault_cli::migration_link::write_vault_folder(vault, &path)?;
-                let result = reveal(&path);
-                Ok(Completed::ShortcutShown(path, result))
-            });
+            run_request(
+                window,
+                home::tr(
+                    "Creating your Mexasafe shortcut…",
+                    "Creando el acceso directo a Mexasafe…",
+                ),
+                move || {
+                    vault_cli::migration_link::write_vault_folder(vault, &path)?;
+                    let result = reveal(&path);
+                    Ok(Completed::ShortcutShown(path, result))
+                },
+            );
         }
         Ok(_) => {}
         Err(reason) => status(window, reason),
@@ -3929,14 +4450,27 @@ fn open_mexasafe_explorer(window: HWND, scope: Option<vault_protocol::SessionId>
         if let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) {
             unlock_scope(window, vault, VaultUnlock::Explorer);
         } else {
-            status(window, home::tr("Choose a vault to unlock its protected folder.", "Elige una bóveda para desbloquear su carpeta protegida."));
+            status(
+                window,
+                home::tr(
+                    "Choose a vault to unlock its protected folder.",
+                    "Elige una bóveda para desbloquear su carpeta protegida.",
+                ),
+            );
         }
         return;
     }
-    run_request(window, home::tr("Opening Mexasafe in File Explorer…", "Abriendo Mexasafe en el Explorador de archivos…"), move || {
-        open_explorer_vault(scope)?;
-        Ok(Completed::ExplorerOpened)
-    });
+    run_request(
+        window,
+        home::tr(
+            "Opening Mexasafe in File Explorer…",
+            "Abriendo Mexasafe en el Explorador de archivos…",
+        ),
+        move || {
+            open_explorer_vault(scope)?;
+            Ok(Completed::ExplorerOpened)
+        },
+    );
 }
 
 fn create_migration_shortcut(window: HWND, folder: FolderLaunch) {
@@ -4081,7 +4615,10 @@ fn change_resource(window: HWND) {
     status(
         window,
         if resource_scope(window).is_some() {
-            home::tr("Use Manage vault to refresh approved apps for this file.", "Abre Administrar bóveda para actualizar los programas autorizados para este archivo.")
+            home::tr(
+                "Use Manage vault to refresh approved apps for this file.",
+                "Abre Administrar bóveda para actualizar los programas autorizados para este archivo.",
+            )
         } else {
             home::tr("Select a file.", "Selecciona un archivo.")
         },
@@ -4107,7 +4644,13 @@ fn submit_export(window: HWND) {
         read_id(window, RESOURCE_FIELD),
         read_id(window, VERSION_FIELD),
     ) else {
-        status(window, home::tr("Enter the vault, resource, and exact version IDs.", "Ingresa los identificadores de la bóveda, del recurso y de la versión exacta."));
+        status(
+            window,
+            home::tr(
+                "Enter the vault, resource, and exact version IDs.",
+                "Ingresa los identificadores de la bóveda, del recurso y de la versión exacta.",
+            ),
+        );
         return;
     };
     let mut buffer = [0u16; MAX_DESTINATION_BYTES + 2];
@@ -4126,7 +4669,10 @@ fn submit_export(window: HWND) {
     else {
         status(
             window,
-            home::tr("Enter an absolute local destination path for the new file.", "Ingresa la ruta local completa del archivo nuevo."),
+            home::tr(
+                "Enter an absolute local destination path for the new file.",
+                "Ingresa la ruta local completa del archivo nuevo.",
+            ),
         );
         return;
     };
@@ -4179,7 +4725,13 @@ fn refresh_export(window: HWND) {
 
 fn browse(window: HWND, next: bool) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
-        status(window, home::tr("Enter the vault ID: 32 characters, digits 0–9 and letters a–f.", "Ingresa los 32 caracteres del ID de la bóveda con dígitos del 0 al 9 y letras de la a a la f."));
+        status(
+            window,
+            home::tr(
+                "Enter the vault ID: 32 characters, digits 0–9 and letters a–f.",
+                "Ingresa los 32 caracteres del ID de la bóveda con dígitos del 0 al 9 y letras de la a a la f.",
+            ),
+        );
         return;
     };
     let metadata = metadata_mode(window);
@@ -4361,20 +4913,27 @@ const APP_REVIEW_FOLDER_KINDS: [SetupKind; 2] =
     [SetupKind::ReadyDedicatedFolders, SetupKind::ImportedFolders];
 
 fn list_app_review_folders(window: HWND, vault: VaultId, continuation: Option<SetupRequest>) {
-    run_request(window, crate::window::home::tr("Checking assigned folders…", "Consultando carpetas asignadas…"), move || {
-        let mut pages = Vec::with_capacity(2);
-        for kind in APP_REVIEW_FOLDER_KINDS {
-            let request = continuation
-                .filter(|request| request.kind == kind)
-                .unwrap_or(SetupRequest {
-                    vault,
-                    after: None,
-                    kind,
-                });
-            pages.push((request, vault_cli::request_setup_collections(request)?));
-        }
-        Ok(Completed::AppReviewFolders(vault, pages))
-    });
+    run_request(
+        window,
+        crate::window::home::tr(
+            "Checking assigned folders…",
+            "Consultando carpetas asignadas…",
+        ),
+        move || {
+            let mut pages = Vec::with_capacity(2);
+            for kind in APP_REVIEW_FOLDER_KINDS {
+                let request = continuation
+                    .filter(|request| request.kind == kind)
+                    .unwrap_or(SetupRequest {
+                        vault,
+                        after: None,
+                        kind,
+                    });
+                pages.push((request, vault_cli::request_setup_collections(request)?));
+            }
+            Ok(Completed::AppReviewFolders(vault, pages))
+        },
+    );
 }
 
 fn choose_app_review_folder(
@@ -4425,12 +4984,21 @@ fn choose_app_review_folder(
             }));
         }
     }
-    labels.push(home::tr("Let the administrator choose the folders", "Permitir que el administrador elija las carpetas").to_owned());
+    labels.push(
+        home::tr(
+            "Let the administrator choose the folders",
+            "Permitir que el administrador elija las carpetas",
+        )
+        .to_owned(),
+    );
     choices.push(Choice::Administrator);
     let choice = dialogs::choose_option(
         window,
         localized_wide!("Choose the protected folder", "Elegir la carpeta protegida"),
-        localized_wide!("Choose a protected folder, or let the administrator assign the folders.", "Elige una carpeta protegida o permite que el administrador asigne las carpetas."),
+        localized_wide!(
+            "Choose a protected folder, or let the administrator assign the folders.",
+            "Elige una carpeta protegida o permite que el administrador asigne las carpetas."
+        ),
         &labels,
         None,
     );
@@ -4623,13 +5191,27 @@ fn refresh_profile_controls(window: HWND) {
                     || state.request.after.is_some()
                     || state.page.entries.iter().any(|entry| entry.edit_granted));
             let explanation = match selected {
-                Some(entry) => localized_format!("Approved app\n{}", "Programa autorizado\n{}", entry.label),
-                None if state.request.after.is_some() && state.page.entries.is_empty() => {
-                    home::tr("No more approved apps.\nReturn to the first page.", "No hay más programas.\nVuelve al inicio.").into()
+                Some(entry) => {
+                    localized_format!("Approved app\n{}", "Programa autorizado\n{}", entry.label)
                 }
-                None if choose => home::tr("Choose an approved app.", "Elige un programa autorizado.").into(),
-                None if metadata => home::tr("No approved app can show details.", "No hay programas para ver detalles.").into(),
-                None => home::tr("No approved app can open this file.", "No hay programas para abrirlo.").into(),
+                None if state.request.after.is_some() && state.page.entries.is_empty() => home::tr(
+                    "No more approved apps.\nReturn to the first page.",
+                    "No hay más programas.\nVuelve al inicio.",
+                )
+                .into(),
+                None if choose => {
+                    home::tr("Choose an approved app.", "Elige un programa autorizado.").into()
+                }
+                None if metadata => home::tr(
+                    "No approved app can show details.",
+                    "No hay programas para ver detalles.",
+                )
+                .into(),
+                None => home::tr(
+                    "No approved app can open this file.",
+                    "No hay programas para abrirlo.",
+                )
+                .into(),
             };
             (
                 choose,
@@ -4741,7 +5323,10 @@ fn start_lock(window: HWND) {
         set_label(
             window,
             LOCK_STATUS_LABEL,
-            home::tr("Could not prepare the lock request.", "No se pudo preparar el bloqueo."),
+            home::tr(
+                "Could not prepare the lock request.",
+                "No se pudo preparar el bloqueo.",
+            ),
         );
         return;
     }
@@ -4758,7 +5343,10 @@ fn start_lock(window: HWND) {
         set_label(
             window,
             LOCK_STATUS_LABEL,
-            home::tr("Could not send the lock request.", "No se pudo solicitar el bloqueo."),
+            home::tr(
+                "Could not send the lock request.",
+                "No se pudo solicitar el bloqueo.",
+            ),
         );
         return;
     }
@@ -4766,7 +5354,11 @@ fn start_lock(window: HWND) {
     DASHBOARD_SESSION.with_borrow_mut(|session| *session = Default::default());
     // SAFETY: the lock button belongs to the live desktop window.
     unsafe { EnableWindow(GetDlgItem(window, i32::from(LOCK_BUTTON)), 0) };
-    set_label(window, LOCK_STATUS_LABEL, home::tr("Locking vault access…", "Bloqueando acceso…"));
+    set_label(
+        window,
+        LOCK_STATUS_LABEL,
+        home::tr("Locking vault access…", "Bloqueando acceso…"),
+    );
     update_dashboard_controls(window);
 }
 
@@ -4776,7 +5368,10 @@ fn poll_lock(window: HWND) {
         match request.as_ref()?.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(home::tr("The lock result is unconfirmed.", "Bloqueo sin confirmar."))),
+            Err(TryRecvError::Disconnected) => Some(Err(home::tr(
+                "The lock result is unconfirmed.",
+                "Bloqueo sin confirmar.",
+            ))),
         }
     });
     let Some(result) = result else {
@@ -4809,7 +5404,13 @@ fn poll_lock(window: HWND) {
             });
         }
         show_locked_page(window);
-        status(window, home::tr("Vault locked. Closing open protected files…", "Bóveda bloqueada. Cerrando los archivos protegidos…"));
+        status(
+            window,
+            home::tr(
+                "Vault locked. Closing open protected files…",
+                "Bóveda bloqueada. Cerrando los archivos protegidos…",
+            ),
+        );
         LOCK_CLOSING.set(true);
         if !dashboard_visible() {
             // SAFETY: the timer is attached to this window's UI thread.
@@ -4826,7 +5427,10 @@ fn start_request(
 ) {
     run_request(
         window,
-        home::tr("Contacting the installed Mexasafe service…", "Conectando con el servicio de Mexasafe…"),
+        home::tr(
+            "Contacting the installed Mexasafe service…",
+            "Conectando con el servicio de Mexasafe…",
+        ),
         operation,
     );
 }
@@ -4852,9 +5456,13 @@ fn prepare_recovery(window: HWND, vault: VaultId, replace: bool) {
 }
 
 fn choose_vault(window: HWND, after: Option<VaultId>, purpose: VaultChoice) {
-    run_request(window, home::tr("Checking local vaults…", "Buscando bóvedas locales…"), move || {
-        vault_cli::request_local_vaults(after).map(|page| Completed::LocalVaults(page, purpose))
-    });
+    run_request(
+        window,
+        home::tr("Checking local vaults…", "Buscando bóvedas locales…"),
+        move || {
+            vault_cli::request_local_vaults(after).map(|page| Completed::LocalVaults(page, purpose))
+        },
+    );
 }
 
 fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultChoice) {
@@ -4863,7 +5471,10 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
     if page.entries.is_empty() {
         status(
             window,
-            home::tr("No local vaults are assigned to this Windows account.", "Esta cuenta de Windows no tiene bóvedas locales asignadas."),
+            home::tr(
+                "No local vaults are assigned to this Windows account.",
+                "Esta cuenta de Windows no tiene bóvedas locales asignadas.",
+            ),
         );
         return;
     }
@@ -4872,10 +5483,14 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
         .iter()
         .map(|entry| {
             let id = u128::from_be_bytes(entry.id);
-            localized_format!("{}\nVault {id:032x}", "{}\nBóveda {id:032x}", entry.label.replace('&', "&&"))
-                .encode_utf16()
-                .chain([0])
-                .collect()
+            localized_format!(
+                "{}\nVault {id:032x}",
+                "{}\nBóveda {id:032x}",
+                entry.label.replace('&', "&&")
+            )
+            .encode_utf16()
+            .chain([0])
+            .collect()
         })
         .collect();
     let mut buttons: Vec<_> = labels
@@ -4884,7 +5499,10 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
         .map(|(index, label)| dialogs::task_button(FIRST_VAULT + index as i32, label.as_ptr()))
         .collect();
     if page.more {
-        buttons.push(dialogs::task_button(NEXT_VAULTS, localized_wide!("More vaults…", "Más bóvedas…")));
+        buttons.push(dialogs::task_button(
+            NEXT_VAULTS,
+            localized_wide!("More vaults…", "Más bóvedas…"),
+        ));
     }
     let choice = if matches!(
         purpose,
@@ -4900,12 +5518,21 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
     } else {
         dialogs::action_cards(
             window,
-            localized_wide!("Mexasafe · Choose a local vault", "Mexasafe · Elegir una bóveda local"),
+            localized_wide!(
+                "Mexasafe · Choose a local vault",
+                "Mexasafe · Elegir una bóveda local"
+            ),
             localized_wide!("Choose a local vault", "Elegir una bóveda local"),
             if matches!(purpose, VaultChoice::Recover { .. }) {
-                home::tr("Select the vault covered by your recovery package.", "Selecciona la bóveda de tu paquete de recuperación.")
+                home::tr(
+                    "Select the vault covered by your recovery package.",
+                    "Selecciona la bóveda de tu paquete de recuperación.",
+                )
             } else {
-                home::tr("Select a vault assigned to your Windows account.", "Elige una bóveda asignada a tu cuenta de Windows.")
+                home::tr(
+                    "Select a vault assigned to your Windows account.",
+                    "Elige una bóveda asignada a tu cuenta de Windows.",
+                )
             },
             &buttons,
         )
@@ -4936,11 +5563,18 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
                         &format!("{:032x}", u128::from_be_bytes(entry.id)),
                     );
                 }
-                status(window, &localized_format!("{} selected.", "Selección actual — {}", entry.label));
+                status(
+                    window,
+                    &localized_format!("{} selected.", "Selección actual — {}", entry.label),
+                );
                 set_label(
                     window,
                     VAULT_SUBTITLE,
-                    &localized_format!("{} · Choose a file to open.", "{} · Elige un archivo para abrir.", entry.label),
+                    &localized_format!(
+                        "{} · Choose a file to open.",
+                        "{} · Elige un archivo para abrir.",
+                        entry.label
+                    ),
                 );
                 if matches!(purpose, VaultChoice::SecurityKeys) {
                     if read_id(window, VAULT_FIELD) == Some(entry.id) {
@@ -4973,35 +5607,64 @@ fn show_local_vaults(window: HWND, page: broker_catalog::Page, purpose: VaultCho
 
 fn open_vault_activity(window: HWND) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
-        status(window, home::tr("Enter the vault ID to view its activity.", "Ingresa el ID de la bóveda para ver su actividad."));
+        status(
+            window,
+            home::tr(
+                "Enter the vault ID to view its activity.",
+                "Ingresa el ID de la bóveda para ver su actividad.",
+            ),
+        );
         return;
     };
-    run_request(window, home::tr("Loading vault activity…", "Cargando actividad de la bóveda…"), move || {
-        request_vault_activity(vault)
-            .map(|entries| Completed::VaultActivity(vault, entries, reviewed_update().ok()))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Loading vault activity…",
+            "Cargando actividad de la bóveda…",
+        ),
+        move || {
+            request_vault_activity(vault)
+                .map(|entries| Completed::VaultActivity(vault, entries, reviewed_update().ok()))
+        },
+    );
 }
 
 fn open_managed_audit(window: HWND) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
-        status(window, home::tr("Choose a vault to review managed audit delivery.", "Elige una bóveda para revisar el envío de registros de auditoría."));
+        status(
+            window,
+            home::tr(
+                "Choose a vault to review managed audit delivery.",
+                "Elige una bóveda para revisar el envío de registros de auditoría.",
+            ),
+        );
         return;
     };
-    run_request(window, home::tr("Checking managed audit delivery…", "Revisando el envío de registros de auditoría…"), move || {
-        let delivery = vault_cli::request_audit_delivery(vault);
-        let entries = delivery.and_then(|_| request_vault_activity(vault));
-        Ok(Completed::ManagedAudit {
-            vault,
-            delivery,
-            entries,
-        })
-    });
+    run_request(
+        window,
+        home::tr(
+            "Checking managed audit delivery…",
+            "Revisando el envío de registros de auditoría…",
+        ),
+        move || {
+            let delivery = vault_cli::request_audit_delivery(vault);
+            let entries = delivery.and_then(|_| request_vault_activity(vault));
+            Ok(Completed::ManagedAudit {
+                vault,
+                delivery,
+                entries,
+            })
+        },
+    );
 }
 
 fn open_policy_revision(window: HWND, vault: VaultId) {
     run_request(
         window,
-        home::tr("Checking the managed access revision…", "Revisando la versión de los permisos…"),
+        home::tr(
+            "Checking the managed access revision…",
+            "Revisando la versión de los permisos…",
+        ),
         move || {
             Ok(Completed::PolicyRevision(
                 vault,
@@ -5013,7 +5676,13 @@ fn open_policy_revision(window: HWND, vault: VaultId) {
 
 fn open_domain_review(window: HWND) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
-        status(window, home::tr("Choose a vault to review domain policy.", "Elige una bóveda para revisar la directiva del dominio."));
+        status(
+            window,
+            home::tr(
+                "Choose a vault to review domain policy.",
+                "Elige una bóveda para revisar la directiva del dominio.",
+            ),
+        );
         return;
     };
     request_domain_review(
@@ -5027,18 +5696,25 @@ fn open_domain_review(window: HWND) {
 }
 
 fn request_domain_review(window: HWND, request: domain_review::Request) {
-    run_request(window, home::tr("Checking managed policy…", "Revisando la directiva…"), move || {
-        Ok(Completed::DomainReview(
-            request,
-            vault_cli::request_domain_review(request),
-        ))
-    });
+    run_request(
+        window,
+        home::tr("Checking managed policy…", "Revisando la directiva…"),
+        move || {
+            Ok(Completed::DomainReview(
+                request,
+                vault_cli::request_domain_review(request),
+            ))
+        },
+    );
 }
 
 fn set_up_recovery(window: HWND, files: recovery::RecoveryFiles) {
     run_request(
         window,
-        home::tr("Setting up recovery. Approve the administrator prompt; setup can take a few minutes.", "Configurando la recuperación. Aprueba la solicitud del administrador. Este proceso puede tardar unos minutos."),
+        home::tr(
+            "Setting up recovery. Approve the administrator prompt; setup can take a few minutes.",
+            "Configurando la recuperación. Aprueba la solicitud del administrador. Este proceso puede tardar unos minutos.",
+        ),
         move || {
             dialogs::run_elevated(&files.setup, &files.parameters()).map(Completed::RecoverySetup)
         },
@@ -5113,16 +5789,20 @@ fn poll_dashboard_session(window: HWND) {
             set_label(window, LOCK_STATUS_LABEL, "");
             // Catch up a missed daily backup now that the vault is locked (ADR 0817).
             if !home::choosing_destinations() && !REQUEST.with_borrow(Option::is_some) {
-                run_request(window, home::tr("Checking backup status…", "Consultando respaldos…"), move || {
-                    if !backup_copies::due(vault) {
-                        return Ok(Completed::BackupCurrent);
-                    }
-                    let message = match backup_copies::catch_up(vault) {
-                        Ok(outcomes) => backup_copies::summary(&outcomes),
-                        Err(reason) => reason.to_owned(),
-                    };
-                    Ok(Completed::BackupCopies(message))
-                });
+                run_request(
+                    window,
+                    home::tr("Checking backup status…", "Consultando respaldos…"),
+                    move || {
+                        if !backup_copies::due(vault) {
+                            return Ok(Completed::BackupCurrent);
+                        }
+                        let message = match backup_copies::catch_up(vault) {
+                            Ok(outcomes) => backup_copies::summary(&outcomes),
+                            Err(reason) => reason.to_owned(),
+                        };
+                        Ok(Completed::BackupCopies(message))
+                    },
+                );
             }
         }
         update_dashboard_controls(window);
@@ -5142,43 +5822,85 @@ fn protected_history_request(
         Instant::now() + Duration::from_secs(5),
     ) {
         Ok(Ok(reply)) => Ok(reply),
-        Ok(Err(Refusal::Denied)) => Err(home::tr("The service refused the protected file history request.", "El servicio rechazó la solicitud del historial del archivo.")),
-        Ok(Err(Refusal::Unavailable)) => Err(home::tr("Protected file history is temporarily unavailable.", "El historial del archivo no está disponible por el momento.")),
-        Err(BrokerOpenError::Unconfirmed(_)) => {
-            Err(home::tr("The request outcome is unconfirmed. Check the file’s history before retrying.", "No se confirmó el resultado. Revisa el historial del archivo antes de reintentar."))
-        }
+        Ok(Err(Refusal::Denied)) => Err(home::tr(
+            "The service refused the protected file history request.",
+            "El servicio rechazó la solicitud del historial del archivo.",
+        )),
+        Ok(Err(Refusal::Unavailable)) => Err(home::tr(
+            "Protected file history is temporarily unavailable.",
+            "El historial del archivo no está disponible por el momento.",
+        )),
+        Err(BrokerOpenError::Unconfirmed(_)) => Err(home::tr(
+            "The request outcome is unconfirmed. Check the file’s history before retrying.",
+            "No se confirmó el resultado. Revisa el historial del archivo antes de reintentar.",
+        )),
         Err(_) => Err("Could not reach the installed Mexasafe service."),
     }
 }
 
 fn open_protected_restore(window: HWND) {
     if let Some((mount, ticket)) = PROTECTED_RESTORE_TICKET.get() {
-        run_request(window, home::tr("Checking restore status…", "Consultando la restauración…"), move || {
-            Ok(Completed::ProtectedRestore(mount, Some(ticket), protected_restore_reply(
-                mount, protected_history::Action::Status(ticket),
-            )))
-        });
+        run_request(
+            window,
+            home::tr("Checking restore status…", "Consultando la restauración…"),
+            move || {
+                Ok(Completed::ProtectedRestore(
+                    mount,
+                    Some(ticket),
+                    protected_restore_reply(mount, protected_history::Action::Status(ticket)),
+                ))
+            },
+        );
         return;
     }
     let Some((mount, collection)) = active_protected_folder(window) else {
-        status(window, home::tr("Unlock the protected folder before restoring an earlier version.", "Desbloquea la carpeta protegida antes de restaurar una versión anterior."));
+        status(
+            window,
+            home::tr(
+                "Unlock the protected folder before restoring an earlier version.",
+                "Desbloquea la carpeta protegida antes de restaurar una versión anterior.",
+            ),
+        );
         return;
     };
-    let folder = DASHBOARD_POLICY.with_borrow(|rows| rows.iter().find_map(|row| {
-        match row {
-            protected_policy::Row::Folder { collection: id, path } if *id == collection => {
-                Some(path.clone())
-            }
+    let folder = DASHBOARD_POLICY.with_borrow(|rows| {
+        rows.iter().find_map(|row| match row {
+            protected_policy::Row::Folder {
+                collection: id,
+                path,
+            } if *id == collection => Some(path.clone()),
             _ => None,
-        }
-    }));
+        })
+    });
     let selection = if let Some(folder) = folder {
         let choices = [
             home::tr("Choose a file", "Elegir un archivo").into(),
-            home::tr("Recover a deleted file by path", "Recuperar un archivo eliminado por ruta").into(),
-            home::tr("Browse deleted files or restore the entire folder", "Buscar archivos eliminados o restaurar la carpeta").into(),
+            home::tr(
+                "Recover a deleted file by path",
+                "Recuperar un archivo eliminado por ruta",
+            )
+            .into(),
+            home::tr(
+                "Browse deleted files or restore the entire folder",
+                "Buscar archivos eliminados o restaurar la carpeta",
+            )
+            .into(),
         ];
-        match dialogs::choose_option(window, if home::spanish() { w!("Restaurar una versión anterior") } else { w!("Restore an earlier version") }, if home::spanish() { w!("Elige un archivo de la carpeta desbloqueada.") } else { w!("Choose a file in the unlocked folder.") }, &choices, Some(0)) {
+        match dialogs::choose_option(
+            window,
+            if home::spanish() {
+                w!("Restaurar una versión anterior")
+            } else {
+                w!("Restore an earlier version")
+            },
+            if home::spanish() {
+                w!("Elige un archivo de la carpeta desbloqueada.")
+            } else {
+                w!("Choose a file in the unlocked folder.")
+            },
+            &choices,
+            Some(0),
+        ) {
             Ok(Some(0)) => dialogs::select_protected_file(window, std::path::Path::new(&folder)),
             Ok(Some(2)) => Ok(Some(protected_history::WHOLE_FOLDER.to_owned())),
             Ok(Some(_)) => dialogs::enter_protected_file(window),
@@ -5192,7 +5914,13 @@ fn open_protected_restore(window: HWND) {
         Ok(Some(path)) if active_protected_receipt(window) == Some(mount) => {
             list_protected_history(window, mount, path, None, None);
         }
-        Ok(Some(_)) => status(window, crate::window::home::tr("The protected folder session ended.", "Terminó la sesión de la carpeta protegida.")),
+        Ok(Some(_)) => status(
+            window,
+            crate::window::home::tr(
+                "The protected folder session ended.",
+                "Terminó la sesión de la carpeta protegida.",
+            ),
+        ),
         Ok(None) => {}
         Err(reason) => status(window, reason),
     }
@@ -5205,22 +5933,51 @@ fn list_protected_history(
     before: Option<u64>,
     current: Option<u64>,
 ) {
-    run_request(window, home::tr("Finding earlier versions…", "Buscando versiones anteriores…"), move || {
-        let protected_history::Reply::History(page) = protected_history_request(
-            mount, protected_history::Action::List { path: &path, before },
-        )? else {
-            return Err(home::tr("The service returned an unexpected history reply.", "El servicio devolvió una respuesta inesperada al consultar el historial."));
-        };
-        if current.is_some_and(|current| current != page.current) {
-            return Err(home::tr("The folder changed. Open the file’s history again.", "La carpeta cambió. Vuelve a abrir el historial del archivo."));
-        }
-        Ok(Completed::ProtectedHistory(mount, path, page))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Finding earlier versions…",
+            "Buscando versiones anteriores…",
+        ),
+        move || {
+            let protected_history::Reply::History(page) = protected_history_request(
+                mount,
+                protected_history::Action::List {
+                    path: &path,
+                    before,
+                },
+            )?
+            else {
+                return Err(home::tr(
+                    "The service returned an unexpected history reply.",
+                    "El servicio devolvió una respuesta inesperada al consultar el historial.",
+                ));
+            };
+            if current.is_some_and(|current| current != page.current) {
+                return Err(home::tr(
+                    "The folder changed. Open the file’s history again.",
+                    "La carpeta cambió. Vuelve a abrir el historial del archivo.",
+                ));
+            }
+            Ok(Completed::ProtectedHistory(mount, path, page))
+        },
+    );
 }
 
-fn show_protected_history(window: HWND, mount: OpenReceipt, path: String, page: protected_history::Page) {
+fn show_protected_history(
+    window: HWND,
+    mount: OpenReceipt,
+    path: String,
+    page: protected_history::Page,
+) {
     if active_protected_receipt(window) != Some(mount) {
-        status(window, crate::window::home::tr("The protected folder session ended.", "Terminó la sesión de la carpeta protegida."));
+        status(
+            window,
+            crate::window::home::tr(
+                "The protected folder session ended.",
+                "Terminó la sesión de la carpeta protegida.",
+            ),
+        );
         return;
     }
     if page.revisions.is_empty() && page.next_before.is_none() {
@@ -5229,8 +5986,14 @@ fn show_protected_history(window: HWND, mount: OpenReceipt, path: String, page: 
         unsafe {
             MessageBoxW(
                 window,
-                localized_wide!("This file has no earlier versions to restore yet.", "Este archivo aún no tiene versiones anteriores para restaurar."),
-                localized_wide!("Mexasafe · No earlier versions", "Mexasafe · Sin versiones anteriores"),
+                localized_wide!(
+                    "This file has no earlier versions to restore yet.",
+                    "Este archivo aún no tiene versiones anteriores para restaurar."
+                ),
+                localized_wide!(
+                    "Mexasafe · No earlier versions",
+                    "Mexasafe · Sin versiones anteriores"
+                ),
                 MB_OK | MB_ICONINFORMATION,
             );
         }
@@ -5243,11 +6006,27 @@ fn show_protected_history(window: HWND, mount: OpenReceipt, path: String, page: 
         .zip(&page.saved_at)
         .map(|(revision, saved)| {
             match saved.and_then(|saved| dialogs::activity_time(saved.get())) {
-                Some(saved) if whole => format!("{} {revision} · {} {saved} UTC",
-                    home::tr("Checkpoint", "Versión"), home::tr("Prepared", "Preparada")),
-                Some(saved) => format!("{} {saved} UTC ({} {revision})", home::tr("Saved", "Guardado"), home::tr("revision", "versión")),
-                None if whole => format!("{} {revision}", home::tr("Folder checkpoint", "Versión de carpeta")),
-                None => format!("{} {revision}", home::tr("Save time unavailable · revision", "Sin fecha de guardado · versión")),
+                Some(saved) if whole => format!(
+                    "{} {revision} · {} {saved} UTC",
+                    home::tr("Checkpoint", "Versión"),
+                    home::tr("Prepared", "Preparada")
+                ),
+                Some(saved) => format!(
+                    "{} {saved} UTC ({} {revision})",
+                    home::tr("Saved", "Guardado"),
+                    home::tr("revision", "versión")
+                ),
+                None if whole => format!(
+                    "{} {revision}",
+                    home::tr("Folder checkpoint", "Versión de carpeta")
+                ),
+                None => format!(
+                    "{} {revision}",
+                    home::tr(
+                        "Save time unavailable · revision",
+                        "Sin fecha de guardado · versión"
+                    )
+                ),
             }
         })
         .collect();
@@ -5255,25 +6034,49 @@ fn show_protected_history(window: HWND, mount: OpenReceipt, path: String, page: 
         choices.push(home::tr("Older revisions…", "Versiones anteriores…").into());
     }
     let description = if whole {
-        format!("{} {}. {}", home::tr("Current folder revision", "Versión actual"), page.current,
-            home::tr("Close all files and Explorer windows for this folder. All files and subfolders will return to the selected checkpoint. Later saves stay in history. A separate folder restore grant and key approval are required.",
-                     "Cierra los archivos y ventanas de esta carpeta. Se restaurará todo su contenido. Los cambios posteriores seguirán en el historial. Se necesita permiso de restauración y tu llave."))
+        format!(
+            "{} {}. {}",
+            home::tr("Current folder revision", "Versión actual"),
+            page.current,
+            home::tr(
+                "Close all files and Explorer windows for this folder. All files and subfolders will return to the selected checkpoint. Later saves stay in history. A separate folder restore grant and key approval are required.",
+                "Cierra los archivos y ventanas de esta carpeta. Se restaurará todo su contenido. Los cambios posteriores seguirán en el historial. Se necesita permiso de restauración y tu llave."
+            )
+        )
     } else {
-        format!("{path}\n{} {}. {}", home::tr("Current revision", "Versión actual"), page.current,
-            home::tr("Close the file first. Choose an earlier save to restore.", "Cierra el archivo y elige una versión anterior para restaurarla."))
+        format!(
+            "{path}\n{} {}. {}",
+            home::tr("Current revision", "Versión actual"),
+            page.current,
+            home::tr(
+                "Close the file first. Choose an earlier save to restore.",
+                "Cierra el archivo y elige una versión anterior para restaurarla."
+            )
+        )
     };
     let description: Vec<_> = description.encode_utf16().chain([0]).collect();
     let title = if whole {
         localized_wide!("Browse earlier folder versions", "Ver versiones de carpeta")
     } else {
-        localized_wide!("Restore an earlier version", "Restaurar una versión anterior")
+        localized_wide!(
+            "Restore an earlier version",
+            "Restaurar una versión anterior"
+        )
     };
     let selected = dialogs::choose_option(window, title, description.as_ptr(), &choices, None);
     match selected {
         Ok(Some(index)) if active_protected_receipt(window) == Some(mount) => {
             if let Some(&retained) = page.revisions.get(index) {
                 if whole {
-                    Checkpoint { mount, current: page.current, retained, directory: String::new(), offset: 0, search: None }.browse(window);
+                    Checkpoint {
+                        mount,
+                        current: page.current,
+                        retained,
+                        directory: String::new(),
+                        offset: 0,
+                        search: None,
+                    }
+                    .browse(window);
                 } else {
                     request_restore(window, mount, path, page.current, retained);
                 }
@@ -5281,7 +6084,13 @@ fn show_protected_history(window: HWND, mount: OpenReceipt, path: String, page: 
                 list_protected_history(window, mount, path, Some(before), Some(page.current));
             }
         }
-        Ok(Some(_)) => status(window, crate::window::home::tr("The protected folder session ended.", "Terminó la sesión de la carpeta protegida.")),
+        Ok(Some(_)) => status(
+            window,
+            crate::window::home::tr(
+                "The protected folder session ended.",
+                "Terminó la sesión de la carpeta protegida.",
+            ),
+        ),
         Ok(None) => {}
         Err(reason) => status(window, reason),
     }
@@ -5298,61 +6107,108 @@ struct Checkpoint {
 
 impl Checkpoint {
     fn browse(mut self, window: HWND) {
-        run_request(window, home::tr("Reading folder history…", "Consultando el historial…"), move || {
-            // Limit work per click, even in a very large directory.
-            for step in 0..16 {
-            let reply = protected_history_request(self.mount, protected_history::Action::Browse {
-                directory: &self.directory,
-                retained: self.retained,
-                offset: self.offset,
-            })?;
-            let protected_history::Reply::Contents(page) = reply else {
-                return Err(crate::window::home::tr("The service could not read this checkpoint.", "El servicio no pudo leer esta versión."));
-            };
-            if page.current != self.current {
-                return Err(home::tr("The folder changed. Review its history again.", "La carpeta cambió. Vuelve a consultar su historial."));
-            }
-            if let Some(term) = &self.search {
-                let mut page = page;
-                let consumed = page.entries.len() as u32;
-                page.entries.retain(|item| item.name.to_lowercase().contains(term));
-                self.offset = self.offset.saturating_add(consumed);
-                if page.entries.is_empty() && page.more && step < 15 { continue; }
-                return Ok(Completed::HistoryContents(self, page));
-            }
-            return Ok(Completed::HistoryContents(self, page));
-            }
-            Err(home::tr("Choose Search again to continue.", "Elige Buscar de nuevo para continuar."))
-
-        });
+        run_request(
+            window,
+            home::tr("Reading folder history…", "Consultando el historial…"),
+            move || {
+                // Limit work per click, even in a very large directory.
+                for step in 0..16 {
+                    let reply = protected_history_request(
+                        self.mount,
+                        protected_history::Action::Browse {
+                            directory: &self.directory,
+                            retained: self.retained,
+                            offset: self.offset,
+                        },
+                    )?;
+                    let protected_history::Reply::Contents(page) = reply else {
+                        return Err(crate::window::home::tr(
+                            "The service could not read this checkpoint.",
+                            "El servicio no pudo leer esta versión.",
+                        ));
+                    };
+                    if page.current != self.current {
+                        return Err(home::tr(
+                            "The folder changed. Review its history again.",
+                            "La carpeta cambió. Vuelve a consultar su historial.",
+                        ));
+                    }
+                    if let Some(term) = &self.search {
+                        let mut page = page;
+                        let consumed = page.entries.len() as u32;
+                        page.entries
+                            .retain(|item| item.name.to_lowercase().contains(term));
+                        self.offset = self.offset.saturating_add(consumed);
+                        if page.entries.is_empty() && page.more && step < 15 {
+                            continue;
+                        }
+                        return Ok(Completed::HistoryContents(self, page));
+                    }
+                    return Ok(Completed::HistoryContents(self, page));
+                }
+                Err(home::tr(
+                    "Choose Search again to continue.",
+                    "Elige Buscar de nuevo para continuar.",
+                ))
+            },
+        );
     }
 
     fn show(mut self, window: HWND, page: protected_history::Contents) {
         if active_protected_receipt(window) != Some(self.mount) {
-            status(window, crate::window::home::tr("The protected folder session ended.", "Terminó la sesión de la carpeta protegida."));
+            status(
+                window,
+                crate::window::home::tr(
+                    "The protected folder session ended.",
+                    "Terminó la sesión de la carpeta protegida.",
+                ),
+            );
             return;
         }
         let mut options = Vec::new();
         for item in &page.entries {
-            let kind = if item.directory { home::tr("Folder", "Carpeta") } else { home::tr("File", "Archivo") };
-            let removed = if item.missing { home::tr(" · Missing now", " · Ya no existe") }
-                else if item.changed { home::tr(" · Changed", " · Cambió") }
-                else { home::tr(" · Unchanged", " · Sin cambios") };
-            let date = item.saved_at.and_then(|time| dialogs::activity_time(time.get()))
-                .map(|date| format!(" · {date} UTC")).unwrap_or_default();
+            let kind = if item.directory {
+                home::tr("Folder", "Carpeta")
+            } else {
+                home::tr("File", "Archivo")
+            };
+            let removed = if item.missing {
+                home::tr(" · Missing now", " · Ya no existe")
+            } else if item.changed {
+                home::tr(" · Changed", " · Cambió")
+            } else {
+                home::tr(" · Unchanged", " · Sin cambios")
+            };
+            let date = item
+                .saved_at
+                .and_then(|time| dialogs::activity_time(time.get()))
+                .map(|date| format!(" · {date} UTC"))
+                .unwrap_or_default();
             options.push(format!("{kind} · {}{removed}{date}", item.name));
         }
-        let multi = page.entries.iter().any(|item| !item.directory && (item.missing || item.changed))
+        let multi = page
+            .entries
+            .iter()
+            .any(|item| !item.directory && (item.missing || item.changed))
             .then_some(options.len());
         if multi.is_some() {
-            options.push(home::tr("Select files on this page…", "Seleccionar archivos de esta página…").into());
+            options.push(
+                home::tr(
+                    "Select files on this page…",
+                    "Seleccionar archivos de esta página…",
+                )
+                .into(),
+            );
         }
         let search = options.len();
-        options.push(if self.search.is_some() {
-            home::tr("Show all names", "Mostrar todos los nombres")
-        } else {
-            home::tr("Search this folder…", "Buscar en esta carpeta…")
-        }.into());
+        options.push(
+            if self.search.is_some() {
+                home::tr("Show all names", "Mostrar todos los nombres")
+            } else {
+                home::tr("Search this folder…", "Buscar en esta carpeta…")
+            }
+            .into(),
+        );
         let mut next = None;
         if page.more {
             next = Some(options.len());
@@ -5366,21 +6222,42 @@ impl Checkpoint {
         let root = self.directory.is_empty();
         let copy = root.then_some(options.len());
         if root {
-            options.push(home::tr("Recover as a separate protected copy…", "Recuperar como copia protegida…").into());
+            options.push(
+                home::tr(
+                    "Recover as a separate protected copy…",
+                    "Recuperar como copia protegida…",
+                )
+                .into(),
+            );
         }
-        options.push(if root {
-            home::tr("Review restoring this entire folder…", "Revisar restauración de toda la carpeta…")
-        } else {
-            home::tr("Back to parent folder", "Subir una carpeta")
-        }.into());
-        let detail = format!("{} {}   \\{}\n{}", home::tr("Checkpoint", "Versión"), self.retained, self.directory,
-            home::tr("Choose a folder to explore or a file to restore.", "Elige una carpeta para explorar o un archivo para restaurar."));
+        options.push(
+            if root {
+                home::tr(
+                    "Review restoring this entire folder…",
+                    "Revisar restauración de toda la carpeta…",
+                )
+            } else {
+                home::tr("Back to parent folder", "Subir una carpeta")
+            }
+            .into(),
+        );
+        let detail = format!(
+            "{} {}   \\{}\n{}",
+            home::tr("Checkpoint", "Versión"),
+            self.retained,
+            self.directory,
+            home::tr(
+                "Choose a folder to explore or a file to restore.",
+                "Elige una carpeta para explorar o un archivo para restaurar."
+            )
+        );
         let detail: Vec<_> = detail.encode_utf16().chain([0]).collect();
-        let index = match dialogs::choose_option(window, w!("Mexasafe"), detail.as_ptr(), &options, None) {
-            Ok(Some(index)) if active_protected_receipt(window) == Some(self.mount) => index,
-            Ok(_) => return,
-            Err(message) => return status(window, message),
-        };
+        let index =
+            match dialogs::choose_option(window, w!("Mexasafe"), detail.as_ptr(), &options, None) {
+                Ok(Some(index)) if active_protected_receipt(window) == Some(self.mount) => index,
+                Ok(_) => return,
+                Err(message) => return status(window, message),
+            };
         if Some(index) == multi {
             self.select_files(window, page);
             return;
@@ -5398,14 +6275,28 @@ impl Checkpoint {
             self.offset = 0;
         } else if let Some(entry) = page.entries.get(index) {
             self.search = None;
-            if !root { self.directory.push('\\'); }
+            if !root {
+                self.directory.push('\\');
+            }
             self.directory.push_str(&entry.name);
             if !entry.directory {
                 if !entry.changed && !entry.missing {
-                    status(window, home::tr("This version is already current.", "Esta versión ya es la actual."));
+                    status(
+                        window,
+                        home::tr(
+                            "This version is already current.",
+                            "Esta versión ya es la actual.",
+                        ),
+                    );
                     return;
                 }
-                request_restore(window, self.mount, self.directory, self.current, self.retained);
+                request_restore(
+                    window,
+                    self.mount,
+                    self.directory,
+                    self.current,
+                    self.retained,
+                );
                 return;
             }
             self.offset = 0;
@@ -5414,41 +6305,74 @@ impl Checkpoint {
                 self.offset = self.offset.saturating_add(page.entries.len() as u32);
             }
         } else if Some(index) == previous {
-            self.offset = self.offset.saturating_sub(protected_history::PAGE_LIMIT as u32);
+            self.offset = self
+                .offset
+                .saturating_sub(protected_history::PAGE_LIMIT as u32);
         } else if Some(index) == copy {
-            request_restore(window, self.mount, protected_history::COPY_FOLDER.to_owned(), self.current, self.retained);
+            request_restore(
+                window,
+                self.mount,
+                protected_history::COPY_FOLDER.to_owned(),
+                self.current,
+                self.retained,
+            );
             return;
         } else if root {
-            request_restore(window, self.mount, protected_history::WHOLE_FOLDER.to_owned(), self.current, self.retained);
+            request_restore(
+                window,
+                self.mount,
+                protected_history::WHOLE_FOLDER.to_owned(),
+                self.current,
+                self.retained,
+            );
             return;
         } else {
             self.search = None;
-            self.directory.truncate(self.directory.rfind('\\').unwrap_or(0));
+            self.directory
+                .truncate(self.directory.rfind('\\').unwrap_or(0));
             self.offset = 0;
         }
         self.browse(window);
     }
 
     fn select_files(self, window: HWND, page: protected_history::Contents) {
-        let names: Vec<_> = page.entries.into_iter()
+        let names: Vec<_> = page
+            .entries
+            .into_iter()
             .filter(|item| !item.directory && (item.missing || item.changed))
-            .map(|item| if self.directory.is_empty() { item.name }
-                else { format!("{}\\{}", self.directory, item.name) })
+            .map(|item| {
+                if self.directory.is_empty() {
+                    item.name
+                } else {
+                    format!("{}\\{}", self.directory, item.name)
+                }
+            })
             .collect();
         let mut selected = vec![false; names.len()];
         loop {
-            let mut choices: Vec<_> = names.iter().zip(&selected)
+            let mut choices: Vec<_> = names
+                .iter()
+                .zip(&selected)
                 .map(|(name, checked)| format!("{}  {name}", if *checked { "[x]" } else { "[ ]" }))
                 .collect();
             let total = selected.iter().filter(|item| **item).count();
             if total > 0 {
-                choices.push(format!("{} ({total})", home::tr("Review selected files", "Revisar selección")));
+                choices.push(format!(
+                    "{} ({total})",
+                    home::tr("Review selected files", "Revisar selección")
+                ));
             }
             let detail: Vec<_> = home::tr(
                 "Choose a file to add or remove it. Approve each restore separately. If stopped, completed restores remain.",
                 "Elige un archivo para agregarlo o quitarlo. Aprueba cada restauración por separado. Si paras, se conservan los cambios aprobados.")
                 .encode_utf16().chain([0]).collect();
-            let index = match dialogs::choose_option(window, w!("Mexasafe"), detail.as_ptr(), &choices, None) {
+            let index = match dialogs::choose_option(
+                window,
+                w!("Mexasafe"),
+                detail.as_ptr(),
+                &choices,
+                None,
+            ) {
                 Ok(Some(index)) if active_protected_receipt(window) == Some(self.mount) => index,
                 Err(reason) => return status(window, reason),
                 _ => return,
@@ -5457,13 +6381,24 @@ impl Checkpoint {
                 selected[index] = !selected[index];
                 continue;
             }
-            let mut paths: std::collections::VecDeque<_> = names.into_iter().zip(selected)
-                .filter_map(|(name, keep)| keep.then_some(name)).collect();
-            let Some(first) = paths.pop_front() else { return };
-            RESTORE_BATCH.with_borrow_mut(|batch| *batch = Some(RestoreBatch {
-                mount: self.mount, current: self.current, retained: self.retained,
-                paths, total, completed: 0,
-            }));
+            let mut paths: std::collections::VecDeque<_> = names
+                .into_iter()
+                .zip(selected)
+                .filter_map(|(name, keep)| keep.then_some(name))
+                .collect();
+            let Some(first) = paths.pop_front() else {
+                return;
+            };
+            RESTORE_BATCH.with_borrow_mut(|batch| {
+                *batch = Some(RestoreBatch {
+                    mount: self.mount,
+                    current: self.current,
+                    retained: self.retained,
+                    paths,
+                    total,
+                    completed: 0,
+                })
+            });
             request_restore(window, self.mount, first, self.current, self.retained);
             return;
         }
@@ -5502,21 +6437,42 @@ impl RestorePreview {
         // page repeats the caller and live authority checks. Limit the preview
         // only, not the actual sealed-root operation.
         for _ in 0..256 {
-            if started.elapsed() >= Duration::from_secs(10) { break; }
-            let Some((parent, offset)) = queue.pop() else { break };
-            let reply = protected_history_request(self.mount, protected_history::Action::Browse {
-                directory: &parent, retained: self.retained, offset,
-            })?;
+            if started.elapsed() >= Duration::from_secs(10) {
+                break;
+            }
+            let Some((parent, offset)) = queue.pop() else {
+                break;
+            };
+            let reply = protected_history_request(
+                self.mount,
+                protected_history::Action::Browse {
+                    directory: &parent,
+                    retained: self.retained,
+                    offset,
+                },
+            )?;
             let protected_history::Reply::Contents(page) = reply else {
-                return Err(home::tr("Cannot preview this checkpoint.", "No se puede revisar esta versión."));
+                return Err(home::tr(
+                    "Cannot preview this checkpoint.",
+                    "No se puede revisar esta versión.",
+                ));
             };
             if page.current != self.current {
-                return Err(home::tr("The folder changed. Review its history again.", "La carpeta cambió. Vuelve a consultar su historial."));
+                return Err(home::tr(
+                    "The folder changed. Review its history again.",
+                    "La carpeta cambió. Vuelve a consultar su historial.",
+                ));
             }
-            if page.more { queue.push((parent.clone(), offset + page.entries.len() as u32)); }
+            if page.more {
+                queue.push((parent.clone(), offset + page.entries.len() as u32));
+            }
             for entry in page.entries {
                 if entry.directory {
-                    let child = if parent.is_empty() { entry.name } else { format!("{parent}\\{}", entry.name) };
+                    let child = if parent.is_empty() {
+                        entry.name
+                    } else {
+                        format!("{parent}\\{}", entry.name)
+                    };
                     if child.len() > protected_history::MAX_HISTORY_PATH {
                         self.partial = true;
                     } else {
@@ -5534,58 +6490,127 @@ impl RestorePreview {
     }
 
     fn review(self, window: HWND) {
-        if active_protected_receipt(window) != Some(self.mount) { return; }
+        if active_protected_receipt(window) != Some(self.mount) {
+            return;
+        }
         let copy = self.path == protected_history::COPY_FOLDER;
         let title = if copy {
-            home::tr("Create a protected copy of checkpoint", "Crear una copia protegida de la versión")
+            home::tr(
+                "Create a protected copy of checkpoint",
+                "Crear una copia protegida de la versión",
+            )
         } else {
-            home::tr("Restore the entire folder to checkpoint", "Restaurar toda la carpeta a la versión")
+            home::tr(
+                "Restore the entire folder to checkpoint",
+                "Restaurar toda la carpeta a la versión",
+            )
         };
         let effect = if copy {
-            home::tr("A new protected folder will contain all files from this checkpoint. The originals stay in place.",
-                "Una nueva carpeta protegida contendrá todos los archivos de esta versión. Los originales se conservan.")
+            home::tr(
+                "A new protected folder will contain all files from this checkpoint. The originals stay in place.",
+                "Una nueva carpeta protegida contendrá todos los archivos de esta versión. Los originales se conservan.",
+            )
         } else {
-            home::tr("Files added later will disappear from the current folder. Later revisions stay in history. Close files and folder windows first.",
-                "Los archivos agregados después desaparecerán de la carpeta actual. Las versiones posteriores seguirán en el historial. Cierra archivos y ventanas primero.")
+            home::tr(
+                "Files added later will disappear from the current folder. Later revisions stay in history. Close files and folder windows first.",
+                "Los archivos agregados después desaparecerán de la carpeta actual. Las versiones posteriores seguirán en el historial. Cierra archivos y ventanas primero.",
+            )
         };
         let coverage = if self.partial {
-            home::tr("Partial counts only. The operation covers the entire folder.", "Recuento parcial. La operación abarca toda la carpeta.")
-        } else { "" };
-        let warning = format!("{title} {}?\n\n{}   {}\n{}   {}\n{}   {}\n{coverage}\n\n{effect}",
-            self.retained, home::tr("Files in checkpoint", "Archivos en la versión"), self.files,
-            home::tr("Changed since", "Modificados desde entonces"), self.changed,
-            home::tr("Missing now", "Ausentes ahora"), self.missing);
+            home::tr(
+                "Partial counts only. The operation covers the entire folder.",
+                "Recuento parcial. La operación abarca toda la carpeta.",
+            )
+        } else {
+            ""
+        };
+        let warning = format!(
+            "{title} {}?\n\n{}   {}\n{}   {}\n{}   {}\n{coverage}\n\n{effect}",
+            self.retained,
+            home::tr("Files in checkpoint", "Archivos en la versión"),
+            self.files,
+            home::tr("Changed since", "Modificados desde entonces"),
+            self.changed,
+            home::tr("Missing now", "Ausentes ahora"),
+            self.missing
+        );
         let text: Vec<_> = warning.encode_utf16().chain([0]).collect();
         // SAFETY: the dialog borrows the text and owner until it returns.
-        if unsafe { MessageBoxW(window, text.as_ptr(), w!("Mexasafe"), MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) } == IDYES {
+        if unsafe {
+            MessageBoxW(
+                window,
+                text.as_ptr(),
+                w!("Mexasafe"),
+                MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
+            )
+        } == IDYES
+        {
             submit_reviewed_restore(window, self.mount, self.path, self.current, self.retained);
         }
     }
 }
 
 fn request_restore(window: HWND, mount: OpenReceipt, path: String, current: u64, retained: u64) {
-    if matches!(path.as_str(), protected_history::WHOLE_FOLDER | protected_history::COPY_FOLDER) {
+    if matches!(
+        path.as_str(),
+        protected_history::WHOLE_FOLDER | protected_history::COPY_FOLDER
+    ) {
         let preview = RestorePreview {
-            mount, path, current, retained, files: 0, missing: 0, changed: 0, partial: false,
+            mount,
+            path,
+            current,
+            retained,
+            files: 0,
+            missing: 0,
+            changed: 0,
+            partial: false,
         };
-        run_request(window, home::tr("Comparing folder versions…", "Comparando versiones…"), move || preview.read());
+        run_request(
+            window,
+            home::tr("Comparing folder versions…", "Comparando versiones…"),
+            move || preview.read(),
+        );
     } else {
         submit_reviewed_restore(window, mount, path, current, retained);
     }
 }
 
-fn submit_reviewed_restore(window: HWND, mount: OpenReceipt, path: String, current: u64, retained: u64) {
+fn submit_reviewed_restore(
+    window: HWND,
+    mount: OpenReceipt,
+    path: String,
+    current: u64,
+    retained: u64,
+) {
     if active_protected_receipt(window) != Some(mount) || REQUEST.with_borrow(Option::is_some) {
         RESTORE_BATCH.with_borrow_mut(Option::take);
-        status(window, home::tr("Restore stopped. Review the folder again.", "Restauración detenida. Revisa la carpeta de nuevo."));
+        status(
+            window,
+            home::tr(
+                "Restore stopped. Review the folder again.",
+                "Restauración detenida. Revisa la carpeta de nuevo.",
+            ),
+        );
         return;
     }
-    run_request(window, home::tr("Requesting security key approval…", "Solicitando aprobación con tu llave…"), move || {
-        let result = protected_restore_reply(mount, protected_history::Action::Restore {
-            path: &path, current, retained,
-        });
-        Ok(Completed::ProtectedRestore(mount, None, result))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Requesting security key approval…",
+            "Solicitando aprobación con tu llave…",
+        ),
+        move || {
+            let result = protected_restore_reply(
+                mount,
+                protected_history::Action::Restore {
+                    path: &path,
+                    current,
+                    retained,
+                },
+            );
+            Ok(Completed::ProtectedRestore(mount, None, result))
+        },
+    );
     if REQUEST.with_borrow(Option::is_none) {
         RESTORE_BATCH.with_borrow_mut(Option::take);
     }
@@ -5597,7 +6622,10 @@ fn protected_restore_reply(
 ) -> Result<vault_protocol::broker::restore::State, &'static str> {
     match protected_history_request(mount, action)? {
         protected_history::Reply::Restore(state) => Ok(state),
-        _ => Err(home::tr("The service returned an unexpected restore reply.", "El servicio devolvió una respuesta inesperada al restaurar.")),
+        _ => Err(home::tr(
+            "The service returned an unexpected restore reply.",
+            "El servicio devolvió una respuesta inesperada al restaurar.",
+        )),
     }
 }
 
@@ -5615,8 +6643,11 @@ fn show_protected_restore(
         // Each successful publication advances exactly one revision. Never
         // refresh the expected head between approvals to bypass a stale review.
         let committed = matches!(result, Ok(State::Committed(_)));
-        if committed { batch.completed += 1; }
-        if committed && active_protected_receipt(window) == Some(mount)
+        if committed {
+            batch.completed += 1;
+        }
+        if committed
+            && active_protected_receipt(window) == Some(mount)
             && let Some(current) = batch.current.checked_add(1)
             && let Some(path) = batch.paths.pop_front()
         {
@@ -5629,11 +6660,26 @@ fn show_protected_restore(
             return;
         }
         unsafe { KillTimer(window, RESTORE_TIMER) };
-        if result.is_ok() { PROTECTED_RESTORE_TICKET.set(None); }
-        let note = if batch.completed == batch.total { "" } else {
-            home::tr("Stopped. Check the folder and history before retrying.", "Se detuvo. Verifica la carpeta y el historial antes de reintentar.")
+        if result.is_ok() {
+            PROTECTED_RESTORE_TICKET.set(None);
+        }
+        let note = if batch.completed == batch.total {
+            ""
+        } else {
+            home::tr(
+                "Stopped. Check the folder and history before retrying.",
+                "Se detuvo. Verifica la carpeta y el historial antes de reintentar.",
+            )
         };
-        status(window, &format!("{} {}/{}. {note}", home::tr("Restored", "Restaurados"), batch.completed, batch.total));
+        status(
+            window,
+            &format!(
+                "{} {}/{}. {note}",
+                home::tr("Restored", "Restaurados"),
+                batch.completed,
+                batch.total
+            ),
+        );
         return;
     }
     let message = match result {
@@ -5641,12 +6687,27 @@ fn show_protected_restore(
             PROTECTED_RESTORE_TICKET.set(Some((mount, ticket)));
             // SAFETY: one timer per window, polling only the existing receipt.
             unsafe { SetTimer(window, RESTORE_TIMER, 2000, None) };
-            home::tr("Review the request, then touch your security key.", "Revisa la solicitud y toca tu llave de seguridad.")
+            home::tr(
+                "Review the request, then touch your security key.",
+                "Revisa la solicitud y toca tu llave de seguridad.",
+            )
         }
-        Ok(State::Committed(_)) => home::tr("Restored. Reopen the folder to see your files.", "Restauración completa. Vuelve a abrir la carpeta."),
-        Ok(State::Declined) => home::tr("Restore approval ended.", "Finalizó la aprobación de restauración."),
-        Ok(State::Failed) => home::tr("Could not restore. Close open files and folder windows, then review the history and your permissions.", "No se pudo restaurar. Cierra los archivos y ventanas de la carpeta. Revisa el historial y tus permisos."),
-        Ok(State::Unconfirmed) => home::tr("Check the folder and its history before trying again.", "Revisa la carpeta y su historial antes de volver a intentarlo."),
+        Ok(State::Committed(_)) => home::tr(
+            "Restored. Reopen the folder to see your files.",
+            "Restauración completa. Vuelve a abrir la carpeta.",
+        ),
+        Ok(State::Declined) => home::tr(
+            "Restore approval ended.",
+            "Finalizó la aprobación de restauración.",
+        ),
+        Ok(State::Failed) => home::tr(
+            "Could not restore. Close open files and folder windows, then review the history and your permissions.",
+            "No se pudo restaurar. Cierra los archivos y ventanas de la carpeta. Revisa el historial y tus permisos.",
+        ),
+        Ok(State::Unconfirmed) => home::tr(
+            "Check the folder and its history before trying again.",
+            "Revisa la carpeta y su historial antes de volver a intentarlo.",
+        ),
         Err(reason) => {
             // SAFETY: stop polling on a transport error. A manual status check remains available.
             unsafe { KillTimer(window, RESTORE_TIMER) };
@@ -5677,56 +6738,111 @@ fn stop_protecting_folder(window: HWND) {
         {
             return;
         }
-        let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else { return };
-        let folders: Vec<_> = DASHBOARD_POLICY.with_borrow(|rows| rows.iter().filter_map(|row| match row {
-            protected_policy::Row::Folder { collection, path } => Some((*collection, path.clone())),
-            _ => None,
-        }).collect());
+        let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
+            return;
+        };
+        let folders: Vec<_> = DASHBOARD_POLICY.with_borrow(|rows| {
+            rows.iter()
+                .filter_map(|row| match row {
+                    protected_policy::Row::Folder { collection, path } => {
+                        Some((*collection, path.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
         let paths: Vec<_> = folders.iter().map(|(_, path)| path.clone()).collect();
         let chosen = dialogs::choose_option(
             window,
             localized_wide!("Unlock the folder first", "Primero desbloquea la carpeta"),
-            localized_wide!("To stop protecting a folder, cancel, select Unlock, then select Stop protecting a folder again. To finish a return that was interrupted, choose its folder below.", "Para quitar la protección, cancela, selecciona Desbloquear y vuelve a elegir Dejar de proteger una carpeta. Para terminar una devolución interrumpida, elige la carpeta a continuación."),
+            localized_wide!(
+                "To stop protecting a folder, cancel, select Unlock, then select Stop protecting a folder again. To finish a return that was interrupted, choose its folder below.",
+                "Para quitar la protección, cancela, selecciona Desbloquear y vuelve a elegir Dejar de proteger una carpeta. Para terminar una devolución interrumpida, elige la carpeta a continuación."
+            ),
             &paths,
             None,
         );
         match chosen {
-            Ok(Some(index)) if read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) => {
-                (Target::Published { vault, collection: folders[index].0 }, None)
+            Ok(Some(index)) if read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) => (
+                Target::Published {
+                    vault,
+                    collection: folders[index].0,
+                },
+                None,
+            ),
+            Err(reason) => {
+                status(window, reason);
+                return;
             }
-            Err(reason) => { status(window, reason); return; }
             _ => return,
         }
     };
-    run_request(window, home::tr("Checking the folder…", "Revisando la carpeta…"), move || {
-        use vault_protocol::{broker::Refusal, windows::BrokerOpenError};
-        let mut id = [0; 16];
-        getrandom::fill(&mut id).map_err(|_| home::tr("Could not create a request ID.", "No se pudo crear el identificador de la solicitud."))?;
-        let id = RequestId(id);
-        let request = protected_release::Request { target, status: ticket };
-        let state = match vault_protocol::windows::request_machine_protected_release(
-            id, request, Instant::now() + Duration::from_secs(30),
-        ) {
-            Ok(Ok(state)) => state,
-            Ok(Err(Refusal::Denied)) if ticket.is_some() => protected_release::State::Published,
-            Ok(Err(Refusal::Denied)) => return Err(home::tr("The service refused the folder return request.", "El servicio rechazó la solicitud para devolver la carpeta.")),
-            Ok(Err(Refusal::Unavailable)) => return Err(home::tr("The folder is busy or its original volume is unavailable. Close files in the folder before retrying.", "La carpeta está en uso o la unidad original no está disponible. Cierra los archivos de la carpeta antes de volver a intentarlo.")),
-            Err(BrokerOpenError::Unconfirmed(_)) => protected_release::State::Pending(ticket.unwrap_or(id)),
-            Err(_) => return Err("Could not reach the installed Mexasafe service."),
-        };
-        Ok(Completed::ProtectedRelease(target, state))
-    });
+    run_request(
+        window,
+        home::tr("Checking the folder…", "Revisando la carpeta…"),
+        move || {
+            use vault_protocol::{broker::Refusal, windows::BrokerOpenError};
+            let mut id = [0; 16];
+            getrandom::fill(&mut id).map_err(|_| {
+                home::tr(
+                    "Could not create a request ID.",
+                    "No se pudo crear el identificador de la solicitud.",
+                )
+            })?;
+            let id = RequestId(id);
+            let request = protected_release::Request {
+                target,
+                status: ticket,
+            };
+            let state = match vault_protocol::windows::request_machine_protected_release(
+                id,
+                request,
+                Instant::now() + Duration::from_secs(30),
+            ) {
+                Ok(Ok(state)) => state,
+                Ok(Err(Refusal::Denied)) if ticket.is_some() => protected_release::State::Published,
+                Ok(Err(Refusal::Denied)) => {
+                    return Err(home::tr(
+                        "The service refused the folder return request.",
+                        "El servicio rechazó la solicitud para devolver la carpeta.",
+                    ));
+                }
+                Ok(Err(Refusal::Unavailable)) => {
+                    return Err(home::tr(
+                        "The folder is busy or its original volume is unavailable. Close files in the folder before retrying.",
+                        "La carpeta está en uso o la unidad original no está disponible. Cierra los archivos de la carpeta antes de volver a intentarlo.",
+                    ));
+                }
+                Err(BrokerOpenError::Unconfirmed(_)) => {
+                    protected_release::State::Pending(ticket.unwrap_or(id))
+                }
+                Err(_) => return Err("Could not reach the installed Mexasafe service."),
+            };
+            Ok(Completed::ProtectedRelease(target, state))
+        },
+    );
 }
 
 fn open_vault_backup(window: HWND) {
     let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
-        status(window, home::tr("Choose a local vault before starting a backup.", "Elige una bóveda local para crear un respaldo."));
+        status(
+            window,
+            home::tr(
+                "Choose a local vault before starting a backup.",
+                "Elige una bóveda local para crear un respaldo.",
+            ),
+        );
         return;
     };
     let ticket = match PROTECTED_BACKUP_TICKET.get() {
         Some((owner, _)) if owner != vault => {
-            status(window, home::tr("A backup is pending for another vault. Return to that vault to check it.",
-                                    "Hay un respaldo pendiente en otra bóveda. Vuelve a esa bóveda para revisarlo."));
+            status(
+                window,
+                home::tr(
+                    "A backup is pending for another vault. Return to that vault to check it.",
+                    "Hay un respaldo pendiente en otra bóveda. Vuelve a esa bóveda para revisarlo.",
+                ),
+            );
             return;
         }
         Some((_, ticket)) => Some(ticket),
@@ -5736,47 +6852,102 @@ fn open_vault_backup(window: HWND) {
         && dashboard_session_state(window)
             != Some(vault_protocol::broker::protected_session::State::Locked)
     {
-        status(window, home::tr("Lock the vault before starting a backup.", "Bloquea la bóveda para crear un respaldo."));
+        status(
+            window,
+            home::tr(
+                "Lock the vault before starting a backup.",
+                "Bloquea la bóveda para crear un respaldo.",
+            ),
+        );
         return;
     }
     if ticket.is_none() {
-        run_request(window, home::tr("Checking the backup destination…", "Revisando dónde guardar los respaldos…"), move || {
-            use vault_protocol::broker::Refusal;
-            let mut id = [0; 16];
-            getrandom::fill(&mut id).map_err(|_| home::tr("Could not create a request ID.", "No se pudo crear el identificador de la solicitud."))?;
-            match vault_protocol::windows::request_machine_backup_destination(
-                RequestId(id), vault, Instant::now() + Duration::from_secs(5),
-            ) {
-                Ok(Ok(destination)) => Ok(Completed::BackupDestination(vault, destination)),
-                Ok(Err(Refusal::Denied)) => Err(home::tr("The service refused the backup request.", "El servicio rechazó la solicitud de respaldo.")),
-                Ok(Err(Refusal::Unavailable)) => Err("The backup destination could not be read. Ask your administrator to check the backup configuration."),
-                Err(_) => Err("Could not reach the installed Mexasafe service."),
-            }
-        });
+        run_request(
+            window,
+            home::tr(
+                "Checking the backup destination…",
+                "Revisando dónde guardar los respaldos…",
+            ),
+            move || {
+                use vault_protocol::broker::Refusal;
+                let mut id = [0; 16];
+                getrandom::fill(&mut id).map_err(|_| {
+                    home::tr(
+                        "Could not create a request ID.",
+                        "No se pudo crear el identificador de la solicitud.",
+                    )
+                })?;
+                match vault_protocol::windows::request_machine_backup_destination(
+                    RequestId(id),
+                    vault,
+                    Instant::now() + Duration::from_secs(5),
+                ) {
+                    Ok(Ok(destination)) => Ok(Completed::BackupDestination(vault, destination)),
+                    Ok(Err(Refusal::Denied)) => Err(home::tr(
+                        "The service refused the backup request.",
+                        "El servicio rechazó la solicitud de respaldo.",
+                    )),
+                    Ok(Err(Refusal::Unavailable)) => Err(
+                        "The backup destination could not be read. Ask your administrator to check the backup configuration.",
+                    ),
+                    Err(_) => Err("Could not reach the installed Mexasafe service."),
+                }
+            },
+        );
         return;
     }
     start_vault_backup(window, vault, ticket);
 }
 
 fn start_vault_backup(window: HWND, vault: VaultId, ticket: Option<RequestId>) {
-    run_request(window, home::tr("Contacting the backup service…", "Contactando al servicio de respaldo…"), move || {
-        use vault_protocol::{broker::{Refusal, restore::State}, windows::BrokerOpenError};
-        let mut id = [0; 16];
-        getrandom::fill(&mut id).map_err(|_| home::tr("Could not create a request ID.", "No se pudo crear el identificador de la solicitud."))?;
-        let id = RequestId(id);
-        let request = protected_backup::Request { vault, status: ticket };
-        let state = match vault_protocol::windows::request_machine_protected_backup(
-            id, request, Instant::now() + Duration::from_secs(5),
-        ) {
-            Ok(Ok(state)) => state,
-            Ok(Err(Refusal::Denied)) if ticket.is_some() => State::Unconfirmed,
-            Ok(Err(Refusal::Denied)) => return Err(home::tr("The service refused the backup request.", "El servicio rechazó la solicitud de respaldo.")),
-            Ok(Err(Refusal::Unavailable)) => return Err(home::tr("Lock the vault and wait for pending vault operations before starting a backup.", "Bloquea la bóveda y espera a que terminen las operaciones pendientes antes de iniciar el respaldo.")),
-            Err(BrokerOpenError::Unconfirmed(_)) => State::Pending(ticket.unwrap_or(id)),
-            Err(_) => return Err("Could not reach the installed Mexasafe service."),
-        };
-        Ok(Completed::ProtectedBackup(vault, state))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Contacting the backup service…",
+            "Contactando al servicio de respaldo…",
+        ),
+        move || {
+            use vault_protocol::{
+                broker::{Refusal, restore::State},
+                windows::BrokerOpenError,
+            };
+            let mut id = [0; 16];
+            getrandom::fill(&mut id).map_err(|_| {
+                home::tr(
+                    "Could not create a request ID.",
+                    "No se pudo crear el identificador de la solicitud.",
+                )
+            })?;
+            let id = RequestId(id);
+            let request = protected_backup::Request {
+                vault,
+                status: ticket,
+            };
+            let state = match vault_protocol::windows::request_machine_protected_backup(
+                id,
+                request,
+                Instant::now() + Duration::from_secs(5),
+            ) {
+                Ok(Ok(state)) => state,
+                Ok(Err(Refusal::Denied)) if ticket.is_some() => State::Unconfirmed,
+                Ok(Err(Refusal::Denied)) => {
+                    return Err(home::tr(
+                        "The service refused the backup request.",
+                        "El servicio rechazó la solicitud de respaldo.",
+                    ));
+                }
+                Ok(Err(Refusal::Unavailable)) => {
+                    return Err(home::tr(
+                        "Lock the vault and wait for pending vault operations before starting a backup.",
+                        "Bloquea la bóveda y espera a que terminen las operaciones pendientes antes de iniciar el respaldo.",
+                    ));
+                }
+                Err(BrokerOpenError::Unconfirmed(_)) => State::Pending(ticket.unwrap_or(id)),
+                Err(_) => return Err("Could not reach the installed Mexasafe service."),
+            };
+            Ok(Completed::ProtectedBackup(vault, state))
+        },
+    );
 }
 
 fn dashboard_visible() -> bool {
@@ -5797,10 +6968,21 @@ fn show_dashboard(window: HWND) {
             }
             child = GetWindow(child, GW_HWNDNEXT);
         }
-        for id in DASHBOARD_CONTROLS.into_iter().chain([DASHBOARD_STATUS, DASHBOARD_MORE]) {
+        for id in DASHBOARD_CONTROLS
+            .into_iter()
+            .chain([DASHBOARD_STATUS, DASHBOARD_MORE])
+        {
             ShowWindow(GetDlgItem(window, i32::from(id)), SW_SHOWNA);
         }
-        SetWindowPos(toggle, null_mut(), 460, 382, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(
+            toggle,
+            null_mut(),
+            460,
+            382,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
     DASHBOARD_VIEW.with(|view| view.replace(Some(hidden)));
     home::start(window);
@@ -5809,9 +6991,17 @@ fn show_dashboard(window: HWND) {
     poll_dashboard_session(window);
     update_dashboard_controls(window);
     // A monthly check of a backup with the recovery drive (ADR 0817).
-    if read_id(window, VAULT_FIELD).map(VaultId).is_some_and(backup_copies::check_due) {
-        status(window, home::tr("Connect your recovery drive. Choose Backup options, then Check newest backup.",
-                                "Conecta la unidad de recuperación. En Opciones de respaldo, verifica el último respaldo."));
+    if read_id(window, VAULT_FIELD)
+        .map(VaultId)
+        .is_some_and(backup_copies::check_due)
+    {
+        status(
+            window,
+            home::tr(
+                "Connect your recovery drive. Choose Backup options, then Check newest backup.",
+                "Conecta la unidad de recuperación. En Opciones de respaldo, verifica el último respaldo.",
+            ),
+        );
     }
     appearance::invalidate(window);
 }
@@ -5832,9 +7022,16 @@ fn toggle_dashboard(window: HWND) {
             for child in hidden {
                 ShowWindow(child, SW_SHOWNA);
             }
-            SetWindowPos(GetDlgItem(window, i32::from(DASHBOARD_MORE)), null_mut(),
+            SetWindowPos(
+                GetDlgItem(window, i32::from(DASHBOARD_MORE)),
+                null_mut(),
                 // Beside the title: the bottom right holds the open-status buttons.
-                340, 25, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                340,
+                25,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
         set_label(window, DASHBOARD_MORE, home::tr("Home", "Inicio"));
         set_controls(window, true);
@@ -5842,15 +7039,21 @@ fn toggle_dashboard(window: HWND) {
             if KEY_API_UNAVAILABLE.get() {
                 home::show_compatibility_status(window);
             } else if read_id(window, VAULT_FIELD).is_none() {
-                status(window, home::tr(
-                    "Select Choose vault to see the vaults assigned to your account.",
-                    "Selecciona Elegir bóveda para ver las bóvedas asignadas a tu cuenta.",
-                ));
+                status(
+                    window,
+                    home::tr(
+                        "Select Choose vault to see the vaults assigned to your account.",
+                        "Selecciona Elegir bóveda para ver las bóvedas asignadas a tu cuenta.",
+                    ),
+                );
             } else {
-                status(window, home::tr(
-                    "Choose Unlock files… to list this vault's files.",
-                    "Elige Abrir archivos… para ver la lista de archivos de la bóveda.",
-                ));
+                status(
+                    window,
+                    home::tr(
+                        "Choose Unlock files… to list this vault's files.",
+                        "Elige Abrir archivos… para ver la lista de archivos de la bóveda.",
+                    ),
+                );
             }
         }
         appearance::invalidate(window);
@@ -5869,59 +7072,76 @@ fn load_dashboard_policy(window: HWND) {
     DASHBOARD_POLICY.with_borrow_mut(Vec::clear);
     set_label(window, DASHBOARD_FOLDERS, "");
     set_label(window, DASHBOARD_PROGRAMS, "");
-    run_request(window, home::tr("Reading protected folder policy…", "Consultando las carpetas protegidas…"), move || {
-        let vault = if let Some(vault) = selected {
-            vault
-        } else {
-            let page = vault_cli::request_local_vaults(None)?;
-            match page.entries.as_slice() {
-                [entry] if !page.more => VaultId(entry.id),
-                [] => return Err("No local vault is assigned to this Windows account. On a new installation, use Recovery options to set up recovery."),
-                _ => return Err("Choose a vault from More to see its protected folders."),
-            }
-        };
-        let mut rows = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(8);
-        for index in 0..=u32::MAX {
-            let mut id = [0; 16];
-            getrandom::fill(&mut id).map_err(|_| "Could not create a request ID.")?;
-            let row = vault_protocol::windows::request_machine_protected_policy(
-                RequestId(id), protected_policy::Request { vault, index }, deadline,
-            )
-            .map_err(|_| "Could not read policy from the installed service.")?;
-            let row = match row {
-                Ok(row) => row,
-                // A new installation refuses policy until the user enrolls a key.
-                Err(vault_protocol::broker::Refusal::Denied) => {
-                    return Ok(Completed::EnrollmentNeeded(vault));
-                }
-                Err(vault_protocol::broker::Refusal::Unavailable) => {
-                    return Err("The service could not provide protected folder policy.");
+    run_request(
+        window,
+        home::tr(
+            "Reading protected folder policy…",
+            "Consultando las carpetas protegidas…",
+        ),
+        move || {
+            let vault = if let Some(vault) = selected {
+                vault
+            } else {
+                let page = vault_cli::request_local_vaults(None)?;
+                match page.entries.as_slice() {
+                    [entry] if !page.more => VaultId(entry.id),
+                    [] => {
+                        return Err(
+                            "No local vault is assigned to this Windows account. On a new installation, use Recovery options to set up recovery.",
+                        );
+                    }
+                    _ => return Err("Choose a vault from More to see its protected folders."),
                 }
             };
-            match row {
-                Some(protected_policy::Row::Features(_)) => return Err("Invalid policy list."),
-                Some(row) => rows.push(row),
-                None => {
-                    if getrandom::fill(&mut id).is_ok()
-                        && let Ok(Ok(Some(protected_policy::Row::Features(features)))) =
-                            vault_protocol::windows::request_machine_protected_policy(
-                                RequestId(id), protected_policy::Request {
-                                    vault, index: protected_policy::FEATURES_INDEX,
-                                }, deadline)
-                    {
-                        rows.push(protected_policy::Row::Features(features));
+            let mut rows = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(8);
+            for index in 0..=u32::MAX {
+                let mut id = [0; 16];
+                getrandom::fill(&mut id).map_err(|_| "Could not create a request ID.")?;
+                let row = vault_protocol::windows::request_machine_protected_policy(
+                    RequestId(id),
+                    protected_policy::Request { vault, index },
+                    deadline,
+                )
+                .map_err(|_| "Could not read policy from the installed service.")?;
+                let row = match row {
+                    Ok(row) => row,
+                    // A new installation refuses policy until the user enrolls a key.
+                    Err(vault_protocol::broker::Refusal::Denied) => {
+                        return Ok(Completed::EnrollmentNeeded(vault));
                     }
-                    // Activity is advisory here: a failed read only skips Recovery complete.
-                    let restored = request_vault_activity(vault)
-                        .ok()
-                        .and_then(|entries| recovery::pending_restore(&entries));
-                    return Ok(Completed::DashboardPolicy(vault, rows, restored));
+                    Err(vault_protocol::broker::Refusal::Unavailable) => {
+                        return Err("The service could not provide protected folder policy.");
+                    }
+                };
+                match row {
+                    Some(protected_policy::Row::Features(_)) => return Err("Invalid policy list."),
+                    Some(row) => rows.push(row),
+                    None => {
+                        if getrandom::fill(&mut id).is_ok()
+                            && let Ok(Ok(Some(protected_policy::Row::Features(features)))) =
+                                vault_protocol::windows::request_machine_protected_policy(
+                                    RequestId(id),
+                                    protected_policy::Request {
+                                        vault,
+                                        index: protected_policy::FEATURES_INDEX,
+                                    },
+                                    deadline,
+                                )
+                        {
+                            rows.push(protected_policy::Row::Features(features));
+                        }
+                        // Activity is advisory here: a failed read only skips Recovery complete.
+                        let restored = request_vault_activity(vault)
+                            .ok()
+                            .and_then(|entries| recovery::pending_restore(&entries));
+                        return Ok(Completed::DashboardPolicy(vault, rows, restored));
+                    }
                 }
             }
-        }
-        Err("The service returned an incomplete policy list.")
-    });
+            Err("The service returned an incomplete policy list.")
+        },
+    );
 }
 
 /// Name the program before its folder:
@@ -5963,20 +7183,32 @@ fn program_info(path: &str, field: &str) -> Option<String> {
         }
         let mut pointer = null_mut();
         let mut length = 0;
-        let query: Vec<u16> = "\\VarFileInfo\\Translation".encode_utf16().chain([0]).collect();
-        if VerQueryValueW(data.as_ptr().cast(), query.as_ptr(), &mut pointer, &mut length) == 0
+        let query: Vec<u16> = "\\VarFileInfo\\Translation"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        if VerQueryValueW(
+            data.as_ptr().cast(),
+            query.as_ptr(),
+            &mut pointer,
+            &mut length,
+        ) == 0
             || length < 4
         {
             return None;
         }
         let language = *pointer.cast::<u16>();
         let page = *pointer.cast::<u16>().add(1);
-        let query: Vec<u16> =
-            format!("\\StringFileInfo\\{language:04x}{page:04x}\\{field}")
-                .encode_utf16()
-                .chain([0])
-                .collect();
-        if VerQueryValueW(data.as_ptr().cast(), query.as_ptr(), &mut pointer, &mut length) == 0
+        let query: Vec<u16> = format!("\\StringFileInfo\\{language:04x}{page:04x}\\{field}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        if VerQueryValueW(
+            data.as_ptr().cast(),
+            query.as_ptr(),
+            &mut pointer,
+            &mut length,
+        ) == 0
             || length == 0
         {
             return None;
@@ -6004,7 +7236,11 @@ fn show_dashboard_policy(window: HWND, vault: VaultId, rows: Vec<protected_polic
     if !dashboard_visible() || read_id(window, VAULT_FIELD).is_some_and(|id| id != vault.0) {
         return;
     }
-    set_label(window, VAULT_FIELD, &format!("{:032x}", u128::from_be_bytes(vault.0)));
+    set_label(
+        window,
+        VAULT_FIELD,
+        &format!("{:032x}", u128::from_be_bytes(vault.0)),
+    );
     let mut folders = Vec::new();
     let mut programs = Vec::new();
     for row in &rows {
@@ -6016,12 +7252,23 @@ fn show_dashboard_policy(window: HWND, vault: VaultId, rows: Vec<protected_polic
         }
     }
     if folders.is_empty() {
-        set_list(window, DASHBOARD_FOLDERS, home::tr("No protected folders are assigned.", "No hay carpetas protegidas asignadas."));
+        set_list(
+            window,
+            DASHBOARD_FOLDERS,
+            home::tr(
+                "No protected folders are assigned.",
+                "No hay carpetas protegidas asignadas.",
+            ),
+        );
     } else {
         set_list(window, DASHBOARD_FOLDERS, &folders.join("\r\n"));
     }
     if programs.is_empty() {
-        set_list(window, DASHBOARD_PROGRAMS, home::tr("No programs are allowed.", "No hay programas permitidos."));
+        set_list(
+            window,
+            DASHBOARD_PROGRAMS,
+            home::tr("No programs are allowed.", "No hay programas permitidos."),
+        );
     } else {
         set_list(window, DASHBOARD_PROGRAMS, &programs.join("\r\n"));
     }
@@ -6060,7 +7307,13 @@ fn open_protected_folder(window: HWND, collection: [u8; 16]) {
     // ShellExecuteW reports success with a value above 32.
     let opened = result as usize > 32;
     if !opened {
-        status(window, crate::window::home::tr("File Explorer could not open the folder.", "El Explorador no pudo abrir la carpeta."));
+        status(
+            window,
+            crate::window::home::tr(
+                "File Explorer could not open the folder.",
+                "El Explorador no pudo abrir la carpeta.",
+            ),
+        );
     }
 }
 
@@ -6069,98 +7322,193 @@ fn unlock_dashboard_folder(window: HWND) {
     match dashboard_session_state(window) {
         Some(State::Locked) => (),
         Some(State::Locking) => {
-            status(window, crate::window::home::tr("The protected folder is still locking.", "Se está bloqueando la carpeta protegida."));
+            status(
+                window,
+                crate::window::home::tr(
+                    "The protected folder is still locking.",
+                    "Se está bloqueando la carpeta protegida.",
+                ),
+            );
             return;
         }
         // While unlocked the same button reads Open folder.
         Some(State::Unlocked { collection }) => return open_protected_folder(window, collection),
         _ => return,
     }
-    let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else { return };
+    let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
+        return;
+    };
     KEY_REMOVED.set(false);
     LOCK_CLOSING.set(false);
     set_label(window, LOCK_STATUS_LABEL, "");
     let folders: Vec<_> = DASHBOARD_POLICY.with_borrow(|policy| {
-        policy.iter().filter_map(|row| match row {
-            protected_policy::Row::Folder { collection, path } => Some((*collection, path.clone())),
-            _ => None,
-        }).collect()
+        policy
+            .iter()
+            .filter_map(|row| match row {
+                protected_policy::Row::Folder { collection, path } => {
+                    Some((*collection, path.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     });
     let collection = match folders.as_slice() {
         [] => return,
         [(collection, _)] => *collection,
         _ => {
             let paths: Vec<_> = folders.iter().map(|(_, path)| path.clone()).collect();
-            match dialogs::choose_option(window, localized_wide!("Unlock a protected folder", "Desbloquear una carpeta protegida"), localized_wide!("Choose a folder.", "Elige una carpeta."), &paths, None) {
+            match dialogs::choose_option(
+                window,
+                localized_wide!(
+                    "Unlock a protected folder",
+                    "Desbloquear una carpeta protegida"
+                ),
+                localized_wide!("Choose a folder.", "Elige una carpeta."),
+                &paths,
+                None,
+            ) {
                 Ok(Some(index)) => folders[index].0,
                 Ok(None) => return,
-                Err(reason) => { status(window, reason); return; }
+                Err(reason) => {
+                    status(window, reason);
+                    return;
+                }
             }
         }
     };
     if read_id(window, VAULT_FIELD).map(VaultId) != Some(vault) {
         return;
     }
-    run_request(window, home::tr("Requesting security key approval…", "Solicitando aprobación con tu llave…"), move || {
-        // An added folder has no sealed root until Initialize creates it,
-        // and the service then ends the unlock without a reason.
-        let missing =
-            |kind| inspect_state(kind, vault, collection) == Ok(import::State::NoSetupRecord);
-        if missing(Kind::DedicatedRoot) && missing(Kind::Document) {
-            return Err(FOLDER_NOT_INITIALIZED);
-        }
-        Ok(Completed::Open {
-            receipt: vault_cli::unlock_protected_folder(vault, collection)?,
-            subject: OpenSubject::ProtectedFolder(vault),
-        })
-    });
+    run_request(
+        window,
+        home::tr(
+            "Requesting security key approval…",
+            "Solicitando aprobación con tu llave…",
+        ),
+        move || {
+            // An added folder has no sealed root until Initialize creates it,
+            // and the service then ends the unlock without a reason.
+            let missing =
+                |kind| inspect_state(kind, vault, collection) == Ok(import::State::NoSetupRecord);
+            if missing(Kind::DedicatedRoot) && missing(Kind::Document) {
+                return Err(FOLDER_NOT_INITIALIZED);
+            }
+            Ok(Completed::Open {
+                receipt: vault_cli::unlock_protected_folder(vault, collection)?,
+                subject: OpenSubject::ProtectedFolder(vault),
+            })
+        },
+    );
 }
 
 fn edit_dashboard_policy(window: HWND, programs: bool) {
     if let Some((vault, ticket)) = DASHBOARD_EDIT_TICKET.get() {
         if read_id(window, VAULT_FIELD) != Some(vault.0) {
-            status(window, home::tr("Return to the original vault to finish the pending change.",
-                                    "Vuelve a la bóveda original para terminar el cambio pendiente."));
+            status(
+                window,
+                home::tr(
+                    "Return to the original vault to finish the pending change.",
+                    "Vuelve a la bóveda original para terminar el cambio pendiente.",
+                ),
+            );
             return;
         }
-        run_request(window, home::tr("Checking policy change status…", "Consultando el cambio de permisos…"), move || {
-            let outcome = exchange_dashboard_edit(vault, None, Some(ticket))?;
-            Ok(Completed::DashboardPolicyEdit(vault, outcome))
-        });
+        run_request(
+            window,
+            home::tr(
+                "Checking policy change status…",
+                "Consultando el cambio de permisos…",
+            ),
+            move || {
+                let outcome = exchange_dashboard_edit(vault, None, Some(ticket))?;
+                Ok(Completed::DashboardPolicyEdit(vault, outcome))
+            },
+        );
         return;
     }
-    let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else { return };
+    let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
+        return;
+    };
     const ADD: i32 = 2600;
     const REMOVE: i32 = 2601;
     const INITIALIZE: i32 = 2602;
     let (title, heading, add, remove) = if programs {
-        (localized_wide!("Mexasafe · Allowed programs", "Mexasafe · Programas permitidos"), localized_wide!("Allowed programs", "Programas permitidos"), localized_wide!("Add a program…", "Agregar un programa…"), localized_wide!("Remove an allowed program…", "Quitar un programa permitido…"))
+        (
+            localized_wide!(
+                "Mexasafe · Allowed programs",
+                "Mexasafe · Programas permitidos"
+            ),
+            localized_wide!("Allowed programs", "Programas permitidos"),
+            localized_wide!("Add a program…", "Agregar un programa…"),
+            localized_wide!(
+                "Remove an allowed program…",
+                "Quitar un programa permitido…"
+            ),
+        )
     } else {
-        (localized_wide!("Mexasafe · Protected folders", "Mexasafe · Carpetas protegidas"), localized_wide!("Protected folders", "Carpetas protegidas"), localized_wide!("Add a protected folder…", "Agregar una carpeta protegida…"), localized_wide!("Remove an empty protected folder…", "Quitar una carpeta protegida vacía…"))
+        (
+            localized_wide!(
+                "Mexasafe · Protected folders",
+                "Mexasafe · Carpetas protegidas"
+            ),
+            localized_wide!("Protected folders", "Carpetas protegidas"),
+            localized_wide!("Add a protected folder…", "Agregar una carpeta protegida…"),
+            localized_wide!(
+                "Remove an empty protected folder…",
+                "Quitar una carpeta protegida vacía…"
+            ),
+        )
     };
-    let mut buttons = vec![dialogs::task_button(ADD, add), dialogs::task_button(REMOVE, remove)];
+    let mut buttons = vec![
+        dialogs::task_button(ADD, add),
+        dialogs::task_button(REMOVE, remove),
+    ];
     if !programs {
         // Adding a folder continues into setup; this resumes one that stopped.
-        buttons.push(dialogs::task_button(INITIALIZE, localized_wide!("Finish setting up a folder…", "Terminar de configurar una carpeta…")));
+        buttons.push(dialogs::task_button(
+            INITIALIZE,
+            localized_wide!(
+                "Finish setting up a folder…",
+                "Terminar de configurar una carpeta…"
+            ),
+        ));
     }
-    let choice = match dialogs::action_cards(window, title, heading,
-        home::tr("Changes need approval with your security key. Open protected files close first.",
-                 "Los cambios requieren aprobación con tu llave. Primero se cerrarán los archivos protegidos."), &buttons) {
+    let choice = match dialogs::action_cards(
+        window,
+        title,
+        heading,
+        home::tr(
+            "Changes need approval with your security key. Open protected files close first.",
+            "Los cambios requieren aprobación con tu llave. Primero se cerrarán los archivos protegidos.",
+        ),
+        &buttons,
+    ) {
         Ok(choice) => choice,
-        Err(reason) => { status(window, reason); return; }
+        Err(reason) => {
+            status(window, reason);
+            return;
+        }
     };
     let row = match choice {
-        ADD if programs => dialogs::select_allowed_program(window)
-            .map(|value| value.map(|(path, signer)| protected_policy::Row::Program { path, signer })),
-        ADD => dialogs::select_folder_to_protect(window)
-            .map(|value| value.map(|path| protected_policy::Row::Folder { path, collection: [0; 16] })),
+        ADD if programs => dialogs::select_allowed_program(window).map(|value| {
+            value.map(|(path, signer)| protected_policy::Row::Program { path, signer })
+        }),
+        ADD => dialogs::select_folder_to_protect(window).map(|value| {
+            value.map(|path| protected_policy::Row::Folder {
+                path,
+                collection: [0; 16],
+            })
+        }),
         REMOVE | INITIALIZE => pick_dashboard_policy_row(window, programs),
         _ => return,
     };
     let row = match row {
         Ok(Some(row)) if read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) => row,
         Ok(_) => return,
-        Err(reason) => { status(window, reason); return; }
+        Err(reason) => {
+            status(window, reason);
+            return;
+        }
     };
     if choice == INITIALIZE {
         if let protected_policy::Row::Folder { collection, .. } = row {
@@ -6173,41 +7521,82 @@ fn edit_dashboard_policy(window: HWND, programs: bool) {
     {
         FOLDER_TO_SET_UP.with_borrow_mut(|folder| *folder = Some(path.clone()));
     }
-    run_request(window, home::tr("Requesting approval for the policy change…", "Solicitando aprobación del cambio de permisos…"), move || {
-        use protected_policy::{Edit, Row};
-        let remove = choice == REMOVE;
-        let edit = match &row {
-            Row::Folder { path, collection } if remove => Edit::RemoveFolder { path, collection: *collection },
-            Row::Folder { path, .. } => Edit::AddFolder { path },
-            Row::Program { path, signer } if remove => Edit::RemoveProgram { path, signer: *signer },
-            Row::Program { path, signer } => Edit::AddProgram { path, signer: *signer },
-            Row::Features(_) => return Err("Select a folder or program."),
-        };
-        let outcome = exchange_dashboard_edit(vault, Some(edit), None)?;
-        Ok(Completed::DashboardPolicyEdit(vault, outcome))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Requesting approval for the policy change…",
+            "Solicitando aprobación del cambio de permisos…",
+        ),
+        move || {
+            use protected_policy::{Edit, Row};
+            let remove = choice == REMOVE;
+            let edit = match &row {
+                Row::Folder { path, collection } if remove => Edit::RemoveFolder {
+                    path,
+                    collection: *collection,
+                },
+                Row::Folder { path, .. } => Edit::AddFolder { path },
+                Row::Program { path, signer } if remove => Edit::RemoveProgram {
+                    path,
+                    signer: *signer,
+                },
+                Row::Program { path, signer } => Edit::AddProgram {
+                    path,
+                    signer: *signer,
+                },
+                Row::Features(_) => return Err("Select a folder or program."),
+            };
+            let outcome = exchange_dashboard_edit(vault, Some(edit), None)?;
+            Ok(Completed::DashboardPolicyEdit(vault, outcome))
+        },
+    );
 }
 
-fn pick_dashboard_policy_row(window: HWND, programs: bool) -> Result<Option<protected_policy::Row>, &'static str> {
+fn pick_dashboard_policy_row(
+    window: HWND,
+    programs: bool,
+) -> Result<Option<protected_policy::Row>, &'static str> {
     use protected_policy::Row;
-    let mut rows: Vec<_> = DASHBOARD_POLICY.with_borrow(|policy| policy.iter().filter_map(|row| match row {
-        Row::Program { path, signer } if programs => Some(Row::Program { path: path.clone(), signer: *signer }),
-        Row::Folder { path, collection } if !programs => Some(Row::Folder { path: path.clone(), collection: *collection }),
-        _ => None,
-    }).collect());
+    let mut rows: Vec<_> = DASHBOARD_POLICY.with_borrow(|policy| {
+        policy
+            .iter()
+            .filter_map(|row| match row {
+                Row::Program { path, signer } if programs => Some(Row::Program {
+                    path: path.clone(),
+                    signer: *signer,
+                }),
+                Row::Folder { path, collection } if !programs => Some(Row::Folder {
+                    path: path.clone(),
+                    collection: *collection,
+                }),
+                _ => None,
+            })
+            .collect()
+    });
     if rows.is_empty() {
         return Err("There are no matching policy entries.");
     }
-    let labels: Vec<_> = rows.iter().map(|row| match row {
-        Row::Program { path, .. } | Row::Folder { path, .. } => path.clone(),
-        Row::Features(_) => unreachable!("only paths are selected above"),
-    }).collect();
-    let selected = dialogs::choose_option(window, localized_wide!("Choose a policy entry", "Elige una entrada"), localized_wide!("Select the exact path.", "Elige la ruta exacta."), &labels, None)?;
+    let labels: Vec<_> = rows
+        .iter()
+        .map(|row| match row {
+            Row::Program { path, .. } | Row::Folder { path, .. } => path.clone(),
+            Row::Features(_) => unreachable!("only paths are selected above"),
+        })
+        .collect();
+    let selected = dialogs::choose_option(
+        window,
+        localized_wide!("Choose a policy entry", "Elige una entrada"),
+        localized_wide!("Select the exact path.", "Elige la ruta exacta."),
+        &labels,
+        None,
+    )?;
     Ok(selected.map(|index| rows.remove(index)))
 }
 
 fn exchange_dashboard_edit(
-    vault: VaultId, edit: Option<protected_policy::Edit<'_>>, ticket: Option<RequestId>,
+    vault: VaultId,
+    edit: Option<protected_policy::Edit<'_>>,
+    ticket: Option<RequestId>,
 ) -> Result<vault_protocol::broker::restore::State, &'static str> {
     use protected_policy::EditAction;
     use vault_protocol::{broker::restore::State, windows::BrokerOpenError};
@@ -6219,10 +7608,14 @@ fn exchange_dashboard_edit(
     let mut id = [0; 16];
     getrandom::fill(&mut id).map_err(|_| "Could not create a request ID.")?;
     match vault_protocol::windows::request_machine_protected_policy_edit(
-        RequestId(id), protected_policy::EditRequest { vault, action }, Instant::now() + Duration::from_secs(5),
+        RequestId(id),
+        protected_policy::EditRequest { vault, action },
+        Instant::now() + Duration::from_secs(5),
     ) {
         Ok(Ok(state)) => Ok(state),
-        Ok(Err(vault_protocol::broker::Refusal::Denied)) if ticket.is_some() => Ok(State::Unconfirmed),
+        Ok(Err(vault_protocol::broker::Refusal::Denied)) if ticket.is_some() => {
+            Ok(State::Unconfirmed)
+        }
         Ok(Err(_)) => Err("The service refused the policy request."),
         Err(BrokerOpenError::Unconfirmed(_)) => Ok(State::Pending(ticket.unwrap_or(RequestId(id)))),
         Err(_) => Err("Could not reach the installed Mexasafe service."),
@@ -6242,7 +7635,9 @@ fn dashboard_unlocked(window: HWND) -> bool {
 /// More options: Lock now stays available unless the service reports the vault
 /// locked and nothing is open here. An unknown or stale state keeps it on.
 fn more_lock_enabled(
-    state: Option<vault_protocol::broker::protected_session::State>, open_here: bool, locking: bool,
+    state: Option<vault_protocol::broker::protected_session::State>,
+    open_here: bool,
+    locking: bool,
 ) -> bool {
     use vault_protocol::broker::protected_session::State;
     !locking && (open_here || state != Some(State::Locked))
@@ -6256,7 +7651,12 @@ fn update_dashboard_controls(window: HWND) {
         LOCK_REQUEST.with_borrow(Option::is_some),
     );
     // SAFETY: the lock button belongs to the live desktop window.
-    unsafe { EnableWindow(GetDlgItem(window, i32::from(LOCK_BUTTON)), i32::from(can_lock)) };
+    unsafe {
+        EnableWindow(
+            GetDlgItem(window, i32::from(LOCK_BUTTON)),
+            i32::from(can_lock),
+        )
+    };
     if !dashboard_visible() || SERVICE_PAGE.with_borrow(Option::is_some) {
         return;
     }
@@ -6264,8 +7664,10 @@ fn update_dashboard_controls(window: HWND) {
     let active = matches!(state, Some(State::Unlocked { .. }));
     let owned = active_protected_folder(window).is_some();
     let busy = REQUEST.with_borrow(Option::is_some);
-    let assigned = DASHBOARD_POLICY.with_borrow(|rows| rows.iter().any(|row|
-        matches!(row, protected_policy::Row::Folder { .. })));
+    let assigned = DASHBOARD_POLICY.with_borrow(|rows| {
+        rows.iter()
+            .any(|row| matches!(row, protected_policy::Row::Folder { .. }))
+    });
     let locking = LOCK_REQUEST.with_borrow(Option::is_some) || state == Some(State::Locking);
     let locked = state == Some(State::Locked) && !locking;
     let unlocking = state == Some(State::Unlocking);
@@ -6309,7 +7711,9 @@ fn update_dashboard_controls(window: HWND) {
         for (id, enabled) in [
             (
                 DASHBOARD_UNLOCK,
-                assigned && !busy && ((locked && !KEY_API_UNAVAILABLE.get()) || (active && !locking)),
+                assigned
+                    && !busy
+                    && ((locked && !KEY_API_UNAVAILABLE.get()) || (active && !locking)),
             ),
             (DASHBOARD_LOCK, (active || unlocking) && !locking),
             (
@@ -6327,7 +7731,9 @@ fn update_dashboard_controls(window: HWND) {
                 DASHBOARD_BACKUP,
                 !busy
                     && ((locked && !BACKUP_UNCONFIGURED.get())
-                        || PROTECTED_BACKUP_TICKET.get().is_some_and(|(owner, _)| read_id(window, VAULT_FIELD) == Some(owner.0))),
+                        || PROTECTED_BACKUP_TICKET.get().is_some_and(|(owner, _)| {
+                            read_id(window, VAULT_FIELD) == Some(owner.0)
+                        })),
             ),
             (DASHBOARD_EDIT_FOLDERS, can_manage),
             (DASHBOARD_EDIT_PROGRAMS, can_manage),
@@ -6374,14 +7780,24 @@ fn check_service(window: HWND) {
         set_label(
             window,
             SERVICE_DIAGNOSTIC,
-            home::tr("Checking the installed Mexasafe service…", "Consultando el servicio de Mexasafe…"),
+            home::tr(
+                "Checking the installed Mexasafe service…",
+                "Consultando el servicio de Mexasafe…",
+            ),
         );
     }
-    run_request(window, home::tr("Checking the installed Mexasafe service…", "Consultando el servicio de Mexasafe…"), || {
-        Ok(Completed::ServiceChecked(
-            probe_service_status().map(|()| security_key_api_version()),
-        ))
-    });
+    run_request(
+        window,
+        home::tr(
+            "Checking the installed Mexasafe service…",
+            "Consultando el servicio de Mexasafe…",
+        ),
+        || {
+            Ok(Completed::ServiceChecked(
+                probe_service_status().map(|()| security_key_api_version()),
+            ))
+        },
+    );
 }
 
 fn show_locked_page(window: HWND) {
@@ -6408,7 +7824,15 @@ fn show_locked_page(window: HWND) {
         }
         LOCKED_PAGE.with(|page| page.replace(Some(visible)));
         // Top right, where the Home page keeps More…, clear of the centred lock.
-        SetWindowPos(home, null_mut(), 601, 22, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(
+            home,
+            null_mut(),
+            601,
+            22,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         for id in LOCKED_CONTROLS {
             ShowWindow(GetDlgItem(window, i32::from(id)), SW_SHOWNA);
         }
@@ -6431,8 +7855,15 @@ fn close_locked_page(window: HWND) {
         }
         if !dashboard_visible() {
             // Back beside the More options title.
-            SetWindowPos(GetDlgItem(window, i32::from(DASHBOARD_MORE)), null_mut(),
-                340, 25, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(
+                GetDlgItem(window, i32::from(DASHBOARD_MORE)),
+                null_mut(),
+                340,
+                25,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
     appearance::invalidate(window);
@@ -6488,13 +7919,22 @@ fn show_service_page(window: HWND, problem: ServiceStatusError) {
         }
     }
     let heading = match problem {
-        ServiceStatusError::UnverifiedRelease | ServiceStatusError::UnverifiedIdentity =>
-            home::tr("Vault service could not be verified", "No se pudo verificar el servicio"),
-        ServiceStatusError::AccountDenied =>
-            home::tr("Vault access unavailable", "Acceso a la bóveda no disponible"),
-        ServiceStatusError::IncompatibleProtocol =>
-            home::tr("Vault service version is incompatible", "Versión del servicio incompatible"),
-        _ => home::tr("Vault service unavailable", "Servicio de la bóveda no disponible"),
+        ServiceStatusError::UnverifiedRelease | ServiceStatusError::UnverifiedIdentity => home::tr(
+            "Vault service could not be verified",
+            "No se pudo verificar el servicio",
+        ),
+        ServiceStatusError::AccountDenied => home::tr(
+            "Vault access unavailable",
+            "Acceso a la bóveda no disponible",
+        ),
+        ServiceStatusError::IncompatibleProtocol => home::tr(
+            "Vault service version is incompatible",
+            "Versión del servicio incompatible",
+        ),
+        _ => home::tr(
+            "Vault service unavailable",
+            "Servicio de la bóveda no disponible",
+        ),
     };
     set_label(window, SERVICE_HEADING, heading);
     set_label(window, SERVICE_GUIDANCE, dialogs::service_guidance(problem));
@@ -6502,7 +7942,11 @@ fn show_service_page(window: HWND, problem: ServiceStatusError) {
     set_label(
         window,
         SERVICE_DIAGNOSTIC,
-        &localized_format!("Diagnostic ID {}", "Código de diagnóstico {}", problem.diagnostic_id()),
+        &localized_format!(
+            "Diagnostic ID {}",
+            "Código de diagnóstico {}",
+            problem.diagnostic_id()
+        ),
     );
     set_controls(window, true);
     // A new installation keeps the service stopped until recovery is set up,
@@ -6575,7 +8019,10 @@ fn open_vault_management(window: HWND) {
     {
         status(
             window,
-            home::tr("The selected file changed. Open Folders, programs again.", "El archivo seleccionado cambió. Vuelve a abrir Carpetas y programas."),
+            home::tr(
+                "The selected file changed. Open Folders, programs again.",
+                "El archivo seleccionado cambió. Vuelve a abrir Carpetas y programas.",
+            ),
         );
         return;
     }
@@ -6590,7 +8037,8 @@ fn choose_vault_management(
     advanced_open: bool,
     locked: bool,
 ) -> Result<Option<u16>, &'static str> {
-    let mut actions = vault_management_actions(vault_selected, file_selected, advanced_open, locked);
+    let mut actions =
+        vault_management_actions(vault_selected, file_selected, advanced_open, locked);
     actions.retain(|(id, _)| home::business_action(*id));
     let buttons = actions
         .iter()
@@ -6598,8 +8046,14 @@ fn choose_vault_management(
         .collect::<Vec<_>>();
     let choice = dialogs::action_cards(
         window,
-        localized_wide!("Mexasafe · Folders and programs", "Mexasafe · Carpetas y programas"),
-        localized_wide!("Manage folders and programs", "Administrar carpetas y programas"),
+        localized_wide!(
+            "Mexasafe · Folders and programs",
+            "Mexasafe · Carpetas y programas"
+        ),
+        localized_wide!(
+            "Manage folders and programs",
+            "Administrar carpetas y programas"
+        ),
         "",
         &buttons,
     )?;
@@ -6616,11 +8070,20 @@ fn vault_management_actions(
     advanced_open: bool,
     locked: bool,
 ) -> Vec<(u16, *const u16)> {
-    let mut actions = vec![(OPEN_EXPLORER, localized_wide!("Open Mexasafe in File Explorer", "Abrir Mexasafe en el Explorador de archivos"))];
+    let mut actions = vec![(
+        OPEN_EXPLORER,
+        localized_wide!(
+            "Open Mexasafe in File Explorer",
+            "Abrir Mexasafe en el Explorador de archivos"
+        ),
+    )];
     if advanced_open {
         actions.push((
             OPEN_IMPORTED_FOLDERS,
-            localized_wide!("Open an imported folder in File Explorer", "Abrir una carpeta importada en el Explorador de archivos"),
+            localized_wide!(
+                "Open an imported folder in File Explorer",
+                "Abrir una carpeta importada en el Explorador de archivos"
+            ),
         ));
     }
     if vault_selected {
@@ -6628,11 +8091,17 @@ fn vault_management_actions(
         actions.extend([
             (
                 DASHBOARD_EDIT_FOLDERS,
-                localized_wide!("Manage folders\nAdd or remove a protected folder.", "Administrar carpetas\nAgrega o quita una carpeta protegida."),
+                localized_wide!(
+                    "Manage folders\nAdd or remove a protected folder.",
+                    "Administrar carpetas\nAgrega o quita una carpeta protegida."
+                ),
             ),
             (
                 DASHBOARD_EDIT_PROGRAMS,
-                localized_wide!("Manage programs\nAllow a program or remove one.", "Administrar programas\nAutoriza o quita un programa."),
+                localized_wide!(
+                    "Manage programs\nAllow a program or remove one.",
+                    "Administrar programas\nAutoriza o quita un programa."
+                ),
             ),
         ]);
         actions.push((
@@ -6658,11 +8127,17 @@ fn vault_management_actions(
                 ));
             }
         }
-        actions.push((SECURITY_KEYS_MENU, localized_wide!("Security keys", "Llaves de seguridad")));
+        actions.push((
+            SECURITY_KEYS_MENU,
+            localized_wide!("Security keys", "Llaves de seguridad"),
+        ));
     } else {
         actions.push((
             CHOOSE_VAULT,
-            localized_wide!("Choose vault\nSelect a vault assigned to your Windows account.", "Elegir bóveda\nSelecciona una bóveda asignada a tu cuenta de Windows."),
+            localized_wide!(
+                "Choose vault\nSelect a vault assigned to your Windows account.",
+                "Elegir bóveda\nSelecciona una bóveda asignada a tu cuenta de Windows."
+            ),
         ));
     }
     if vault_selected && !locked {
@@ -6672,17 +8147,35 @@ fn vault_management_actions(
         ));
         if advanced_open {
             actions.extend([
-                (VAULT_ACTIVITY_BUTTON, localized_wide!("Vault activity", "Actividad de la bóveda")),
+                (
+                    VAULT_ACTIVITY_BUTTON,
+                    localized_wide!("Vault activity", "Actividad de la bóveda"),
+                ),
                 (SHARING_MENU, localized_wide!("Sharing", "Uso compartido")),
-                (DATABASE_MENU, localized_wide!("Database access", "Acceso a bases de datos")),
-                (MANAGED_AUDIT, localized_wide!("Managed audit delivery", "Envío de registros de auditoría")),
-                (DOMAIN_REVIEW, localized_wide!("Domain access and roles", "Acceso y roles del dominio")),
+                (
+                    DATABASE_MENU,
+                    localized_wide!("Database access", "Acceso a bases de datos"),
+                ),
+                (
+                    MANAGED_AUDIT,
+                    localized_wide!("Managed audit delivery", "Envío de registros de auditoría"),
+                ),
+                (
+                    DOMAIN_REVIEW,
+                    localized_wide!("Domain access and roles", "Acceso y roles del dominio"),
+                ),
             ]);
         }
     }
     if !locked {
         if vault_selected && advanced_open {
-            actions.push((CREATE_MEXASAFE_FOLDER, localized_wide!("Create a vault shortcut…", "Crear un acceso directo a la bóveda…")));
+            actions.push((
+                CREATE_MEXASAFE_FOLDER,
+                localized_wide!(
+                    "Create a vault shortcut…",
+                    "Crear un acceso directo a la bóveda…"
+                ),
+            ));
         }
         actions.push((
             ADVANCED_VAULT_OPTIONS,
@@ -6718,7 +8211,9 @@ fn fit_origin(current: i32, start: i32, end: i32, size: i32) -> i32 {
 fn fit_vault_window(window: HWND) {
     use windows_sys::Win32::{
         Foundation::RECT,
-        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        },
     };
     let height = vault_window_height();
     let mut rect = RECT::default();
@@ -6743,7 +8238,12 @@ fn fit_vault_window(window: HWND) {
             (0, 0, SWP_NOMOVE)
         };
         SetWindowPos(
-            window, null_mut(), x, y, WINDOW_WIDTH, height,
+            window,
+            null_mut(),
+            x,
+            y,
+            WINDOW_WIDTH,
+            height,
             flags | SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
@@ -6761,14 +8261,23 @@ fn copy_service_diagnostic(window: HWND) {
     if let Some(problem) = SERVICE_PAGE.with_borrow(|page| page.as_ref().map(|page| page.problem)) {
         let id = problem.diagnostic_id();
         let result = if dialogs::copy_public_text(window, id) {
-            home::tr("Diagnostic ID copied.", "Se copió el código de diagnóstico.")
+            home::tr(
+                "Diagnostic ID copied.",
+                "Se copió el código de diagnóstico.",
+            )
         } else {
-            home::tr("Could not copy the diagnostic ID.", "No se pudo copiar el código de diagnóstico.")
+            home::tr(
+                "Could not copy the diagnostic ID.",
+                "No se pudo copiar el código de diagnóstico.",
+            )
         };
         set_label(
             window,
             SERVICE_DIAGNOSTIC,
-            &localized_format!("Diagnostic ID {id}\n{result}", "Código de diagnóstico {id}\n{result}"),
+            &localized_format!(
+                "Diagnostic ID {id}\n{result}",
+                "Código de diagnóstico {id}\n{result}"
+            ),
         );
     }
 }
@@ -6783,7 +8292,10 @@ fn run_request(
     }
     // SAFETY: the timer belongs to this live UI window and uses its message loop.
     if unsafe { SetTimer(window, POLL_TIMER, 50, None) } == 0 {
-        status(window, "Could not prepare the request to the Mexasafe service.");
+        status(
+            window,
+            "Could not prepare the request to the Mexasafe service.",
+        );
         return;
     }
     let (send, receive) = mpsc::sync_channel(1);
@@ -6798,7 +8310,10 @@ fn run_request(
     {
         // SAFETY: the timer was created above for this window.
         unsafe { KillTimer(window, POLL_TIMER) };
-        status(window, "Could not send the request to the Mexasafe service.");
+        status(
+            window,
+            "Could not send the request to the Mexasafe service.",
+        );
         return;
     }
     REQUEST.with(|request| request.replace(Some(receive)));
@@ -6884,44 +8399,77 @@ fn poll(window: HWND) {
                     PROTECTED_BACKUP_TICKET.set(Some((vault, ticket)));
                     // SAFETY: the timer belongs to this window's UI thread.
                     unsafe { SetTimer(window, BACKUP_TIMER, 3000, None) };
-                    home::tr("Creating the encrypted backup. Mexasafe checks its progress every few seconds.", "Creando el respaldo cifrado. Mexasafe revisa el avance cada pocos segundos.")
+                    home::tr(
+                        "Creating the encrypted backup. Mexasafe checks its progress every few seconds.",
+                        "Creando el respaldo cifrado. Mexasafe revisa el avance cada pocos segundos.",
+                    )
                 }
                 State::Committed(VersionId(run)) => {
                     // A rotating root names the archive after the run; copy it
                     // to the user's own folders (ADR 0816).
-                    run_request(window, home::tr("Copying the backup to your folders…", "Copiando el respaldo en tus carpetas…"), move || {
-                        use vault_protocol::broker::Refusal;
-                        let mut id = [0; 16];
-                        getrandom::fill(&mut id).map_err(|_| "Could not create a request ID.")?;
-                        let root = match vault_protocol::windows::request_machine_backup_destination(
-                            RequestId(id),
-                            vault,
-                            Instant::now() + Duration::from_secs(5),
-                        ) {
-                            Ok(Ok(Some(root))) => root,
-                            Ok(Ok(None) | Err(Refusal::Denied | Refusal::Unavailable)) | Err(_) => {
-                                return Err(
-                                    home::tr("The backup was made, but its location could not be read.", "Se creó el respaldo, pero no se pudo leer su ubicación."),
-                                );
+                    run_request(
+                        window,
+                        home::tr(
+                            "Copying the backup to your folders…",
+                            "Copiando el respaldo en tus carpetas…",
+                        ),
+                        move || {
+                            use vault_protocol::broker::Refusal;
+                            let mut id = [0; 16];
+                            getrandom::fill(&mut id)
+                                .map_err(|_| "Could not create a request ID.")?;
+                            let root =
+                                match vault_protocol::windows::request_machine_backup_destination(
+                                    RequestId(id),
+                                    vault,
+                                    Instant::now() + Duration::from_secs(5),
+                                ) {
+                                    Ok(Ok(Some(root))) => root,
+                                    Ok(Ok(None) | Err(Refusal::Denied | Refusal::Unavailable))
+                                    | Err(_) => {
+                                        return Err(home::tr(
+                                            "The backup was made, but its location could not be read.",
+                                            "Se creó el respaldo, pero no se pudo leer su ubicación.",
+                                        ));
+                                    }
+                                };
+                            let outcomes = backup_copies::copy_run(
+                                vault,
+                                &root,
+                                run,
+                                &backup_copies::load(vault),
+                            )?;
+                            let message = backup_copies::summary(&outcomes);
+                            if outcomes
+                                .iter()
+                                .any(|outcome| matches!(outcome, backup_copies::Outcome::Copied(_)))
+                            {
+                                Ok(Completed::BackupCopied(vault, message))
+                            } else {
+                                Ok(Completed::BackupCopies(message))
                             }
-                        };
-                        let outcomes =
-                            backup_copies::copy_run(vault, &root, run, &backup_copies::load(vault))?;
-                        let message = backup_copies::summary(&outcomes);
-                        if outcomes.iter().any(|outcome| matches!(outcome, backup_copies::Outcome::Copied(_))) {
-                            Ok(Completed::BackupCopied(vault, message))
-                        } else {
-                            Ok(Completed::BackupCopies(message))
-                        }
-                    });
+                        },
+                    );
                     return;
                 }
-                State::Declined => crate::window::home::tr("The backup request ended.", "Finalizó la solicitud de respaldo."),
-                State::Failed => crate::window::home::tr("The backup could not be created. Check the configured backup destination, recovery materials, and any interrupted folder return.", "No se pudo crear el respaldo. Revisa el destino, los materiales de recuperación y cualquier devolución de carpeta interrumpida."),
-                State::Unconfirmed => crate::window::home::tr("The service could not confirm completion. Check the configured backup destination and checkpoint.", "El servicio no confirmó el resultado. Revisa el destino del respaldo y su comprobante."),
+                State::Declined => crate::window::home::tr(
+                    "The backup request ended.",
+                    "Finalizó la solicitud de respaldo.",
+                ),
+                State::Failed => crate::window::home::tr(
+                    "The backup could not be created. Check the configured backup destination, recovery materials, and any interrupted folder return.",
+                    "No se pudo crear el respaldo. Revisa el destino, los materiales de recuperación y cualquier devolución de carpeta interrumpida.",
+                ),
+                State::Unconfirmed => crate::window::home::tr(
+                    "The service could not confirm completion. Check the configured backup destination and checkpoint.",
+                    "El servicio no confirmó el resultado. Revisa el destino del respaldo y su comprobante.",
+                ),
             };
             status(window, message);
-            if matches!(state, State::Committed(_) | State::Failed | State::Unconfirmed) {
+            if matches!(
+                state,
+                State::Committed(_) | State::Failed | State::Unconfirmed
+            ) {
                 dialogs::show_vault_backup(window, message);
             }
         }
@@ -6941,7 +8489,9 @@ fn poll(window: HWND) {
             let mut targets = backup_copies::load(vault);
             loop {
                 let choice = dialogs::confirm_vault_backup(window, &destination, &targets);
-                if read_id(window, VAULT_FIELD) != Some(vault.0) { return; }
+                if read_id(window, VAULT_FIELD) != Some(vault.0) {
+                    return;
+                }
                 match choice {
                     Ok(dialogs::BackupChoice::BackUp) => start_vault_backup(window, vault, None),
                     Ok(dialogs::BackupChoice::ChooseFolders) => {
@@ -6956,14 +8506,29 @@ fn poll(window: HWND) {
                         }
                     }
                     Ok(dialogs::BackupChoice::History) => {
-                        run_request(window, home::tr("Reading backup history…", "Consultando respaldos…"), move || {
-                            Ok(Completed::BackupHistory(vault, backup_copies::history(vault, &targets)))
-                        });
+                        run_request(
+                            window,
+                            home::tr("Reading backup history…", "Consultando respaldos…"),
+                            move || {
+                                Ok(Completed::BackupHistory(
+                                    vault,
+                                    backup_copies::history(vault, &targets),
+                                ))
+                            },
+                        );
                     }
                     Ok(dialogs::BackupChoice::Check) => {
-                        run_request(window, home::tr("Checking the newest backup with your recovery drive…", "Verificando el último respaldo con tu unidad de recuperación…"), move || {
-                            backup_copies::check_newest(vault, &backup_copies::load(vault)).map(|message| Completed::BackupVerified(vault, message))
-                        });
+                        run_request(
+                            window,
+                            home::tr(
+                                "Checking the newest backup with your recovery drive…",
+                                "Verificando el último respaldo con tu unidad de recuperación…",
+                            ),
+                            move || {
+                                backup_copies::check_newest(vault, &backup_copies::load(vault))
+                                    .map(|message| Completed::BackupVerified(vault, message))
+                            },
+                        );
                     }
                     Ok(dialogs::BackupChoice::Cancel) => {}
                     Err(reason) => status(window, reason),
@@ -6980,23 +8545,37 @@ fn poll(window: HWND) {
         }
         Ok(Completed::BackupHistory(vault, copies)) => {
             set_controls(window, true);
-            if read_id(window, VAULT_FIELD) != Some(vault.0) { return; }
+            if read_id(window, VAULT_FIELD) != Some(vault.0) {
+                return;
+            }
             if copies.is_empty() {
-                status(window, home::tr("No matching copies are available. Check the backup folders and drives.",
-                    "No hay copias disponibles. Revisa las carpetas y unidades de respaldo."));
+                status(
+                    window,
+                    home::tr(
+                        "No matching copies are available. Check the backup folders and drives.",
+                        "No hay copias disponibles. Revisa las carpetas y unidades de respaldo.",
+                    ),
+                );
                 return;
             }
             let labels: Vec<_> = copies.iter().map(|copy| copy.label(vault)).collect();
-            match dialogs::choose_option(window,
+            match dialogs::choose_option(
+                window,
                 localized_wide!("Backup history", "Historial de respaldos"),
-                localized_wide!("Choose a copy to check with your recovery drive.", "Elige una copia para verificarla con la unidad de recuperación."),
-                &labels, None)
-            {
+                localized_wide!(
+                    "Choose a copy to check with your recovery drive.",
+                    "Elige una copia para verificarla con la unidad de recuperación."
+                ),
+                &labels,
+                None,
+            ) {
                 Ok(Some(index)) if read_id(window, VAULT_FIELD) == Some(vault.0) => {
                     let selected = copies.into_iter().nth(index).unwrap();
-                    run_request(window, home::tr("Checking backup…", "Verificando respaldo…"), move || {
-                        selected.check(vault).map(Completed::BackupCopies)
-                    });
+                    run_request(
+                        window,
+                        home::tr("Checking backup…", "Verificando respaldo…"),
+                        move || selected.check(vault).map(Completed::BackupCopies),
+                    );
                 }
                 Err(reason) => status(window, reason),
                 _ => status(window, ""),
@@ -7042,7 +8621,9 @@ fn poll(window: HWND) {
         }
         Ok(Completed::ProtectedRestore(mount, ticket, result)) => {
             show_protected_restore(window, mount, ticket, result);
-            if REQUEST.with_borrow(Option::is_some) { return; }
+            if REQUEST.with_borrow(Option::is_some) {
+                return;
+            }
         }
         Ok(Completed::ProtectedRelease(target, state)) => {
             use protected_release::State;
@@ -7068,7 +8649,10 @@ fn poll(window: HWND) {
                 State::Pending(ticket) => {
                     PROTECTED_RELEASE_TICKET.set(Some((target, ticket)));
                     mark(false, true);
-                    status(window, "Approve with your security key. Select Stop protecting a folder again to check progress.");
+                    status(
+                        window,
+                        "Approve with your security key. Select Stop protecting a folder again to check progress.",
+                    );
                 }
                 State::Returned => {
                     mark(true, false);
@@ -7078,11 +8662,20 @@ fn poll(window: HWND) {
                     return;
                 }
                 State::Declined => status(window, "The folder return approval ended."),
-                State::Failed => status(window, "The folder return did not complete. Close open files and unlock the folder before starting a new return."),
-                State::Published => status(window, "The service could not confirm that the folder return finished. Check the original folder and use Stop protecting a folder again with the vault locked."),
-                State::InsufficientSpace { required, free } => status(window, &format!(
-                    "The original volume needs {required} bytes for this folder. It has {free} bytes available."
-                )),
+                State::Failed => status(
+                    window,
+                    "The folder return did not complete. Close open files and unlock the folder before starting a new return.",
+                ),
+                State::Published => status(
+                    window,
+                    "The service could not confirm that the folder return finished. Check the original folder and use Stop protecting a folder again with the vault locked.",
+                ),
+                State::InsufficientSpace { required, free } => status(
+                    window,
+                    &format!(
+                        "The original volume needs {required} bytes for this folder. It has {free} bytes available."
+                    ),
+                ),
             }
         }
         Ok(Completed::EnrollmentNeeded(vault)) => {
@@ -7103,8 +8696,10 @@ fn poll(window: HWND) {
                 home::offer_key(window);
                 status(
                     window,
-                    home::tr("Connect your security key, then choose Set up key. Windows will ask for your PIN and a touch.",
-                             "Conecta tu llave y elige Configurar llave. Windows te pedirá tu PIN y un toque."),
+                    home::tr(
+                        "Connect your security key, then choose Set up key. Windows will ask for your PIN and a touch.",
+                        "Conecta tu llave y elige Configurar llave. Windows te pedirá tu PIN y un toque.",
+                    ),
                 );
             }
         }
@@ -7142,7 +8737,10 @@ fn poll(window: HWND) {
                 } else {
                     load_dashboard_policy(window);
                 }
-                status(window, "Recovery is set up. Keep the unlock key and the recovery package apart. Next, set up your security key and the Mexasafe folder.");
+                status(
+                    window,
+                    "Recovery is set up. Keep the unlock key and the recovery package apart. Next, set up your security key and the Mexasafe folder.",
+                );
             } else {
                 let message = format!(
                     "Setup did not finish (exit code {exit}). Run mexasafe-setup configure from an administrator command prompt to see the reason."
@@ -7157,7 +8755,13 @@ fn poll(window: HWND) {
             match result {
                 State::Pending(ticket) => {
                     DASHBOARD_EDIT_TICKET.set(Some((vault, ticket)));
-                    status(window, home::tr("Approve with your security key. Open Manage folders or Manage programs again to check status.", "Aprueba con tu llave. Abre Administrar carpetas o Administrar programas para consultar el resultado."));
+                    status(
+                        window,
+                        home::tr(
+                            "Approve with your security key. Open Manage folders or Manage programs again to check status.",
+                            "Aprueba con tu llave. Abre Administrar carpetas o Administrar programas para consultar el resultado.",
+                        ),
+                    );
                 }
                 State::Committed(_) => {
                     set_controls(window, true);
@@ -7166,7 +8770,13 @@ fn poll(window: HWND) {
                 }
                 State::Declined => {
                     FOLDER_TO_SET_UP.with_borrow_mut(Option::take);
-                    status(window, home::tr("Policy approval ended.", "Finalizó la aprobación del cambio."))
+                    status(
+                        window,
+                        home::tr(
+                            "Policy approval ended.",
+                            "Finalizó la aprobación del cambio.",
+                        ),
+                    )
                 }
                 State::Failed => {
                     FOLDER_TO_SET_UP.with_borrow_mut(Option::take);
@@ -7347,8 +8957,14 @@ fn poll(window: HWND) {
                 unsafe {
                     MessageBoxW(
                         window,
-                        localized_wide!("The Mexasafe service is running, and Windows security-key support is available.", "El servicio de Mexasafe está activo y Windows permite usar llaves de seguridad."),
-                        localized_wide!("Mexasafe · Service status", "Mexasafe · Estado del servicio"),
+                        localized_wide!(
+                            "The Mexasafe service is running, and Windows security-key support is available.",
+                            "El servicio de Mexasafe está activo y Windows permite usar llaves de seguridad."
+                        ),
+                        localized_wide!(
+                            "Mexasafe · Service status",
+                            "Mexasafe · Estado del servicio"
+                        ),
                         MB_OK | MB_ICONINFORMATION,
                     );
                 }
@@ -7363,7 +8979,10 @@ fn poll(window: HWND) {
             status(
                 window,
                 if read_id(window, VAULT_FIELD).is_some() {
-                    home::tr("The vault service is ready.", "El servicio de la bóveda está listo.")
+                    home::tr(
+                        "The vault service is ready.",
+                        "El servicio de la bóveda está listo.",
+                    )
                 } else {
                     ""
                 },
@@ -7542,22 +9161,31 @@ fn poll(window: HWND) {
                     folder_label.as_deref(),
                 ) {
                     Ok(true) if current_app_review(window, vault, scope) => {
-                        run_request(window, home::tr("Sending the app approval request…", "Enviando la solicitud de autorización del programa…"), move || {
-                            let reply =
-                                vault_cli::app_review::send(broker_app_review::Request::Submit {
+                        run_request(
+                            window,
+                            home::tr(
+                                "Sending the app approval request…",
+                                "Enviando la solicitud de autorización del programa…",
+                            ),
+                            move || {
+                                let reply = vault_cli::app_review::send(
+                                    broker_app_review::Request::Submit {
+                                        vault,
+                                        candidate: candidate.as_borrowed(),
+                                    },
+                                )?;
+                                if reply != broker_app_review::Reply::Accepted {
+                                    return Err(home::tr(
+                                        "The service returned an unexpected app approval reply.",
+                                        "El servicio devolvió una respuesta inesperada al autorizar el programa.",
+                                    ));
+                                }
+                                Ok(Completed::FolderAppReviewQueued(
                                     vault,
-                                    candidate: candidate.as_borrowed(),
-                                })?;
-                            if reply != broker_app_review::Reply::Accepted {
-                                return Err(
-                                    home::tr("The service returned an unexpected app approval reply.", "El servicio devolvió una respuesta inesperada al autorizar el programa."),
-                                );
-                            }
-                            Ok(Completed::FolderAppReviewQueued(
-                                vault,
-                                candidate.collection,
-                            ))
-                        });
+                                    candidate.collection,
+                                ))
+                            },
+                        );
                     }
                     Ok(_) => {}
                     Err(reason) => status(window, reason),
@@ -7603,7 +9231,10 @@ fn poll(window: HWND) {
                             }
                             dialogs::AppReviewListAction::CopyDetails => status(
                                 window,
-                                home::tr("Request details copied for your vault administrator.", "Se copiaron los datos de la solicitud para el administrador de la bóveda."),
+                                home::tr(
+                                    "Request details copied for your vault administrator.",
+                                    "Se copiaron los datos de la solicitud para el administrador de la bóveda.",
+                                ),
                             ),
                             dialogs::AppReviewListAction::Close => {}
                         }
@@ -7622,9 +9253,15 @@ fn poll(window: HWND) {
                     Ok(true) if current_app_review(window, vault, scope) => status(
                         window,
                         if dialogs::copy_public_text(window, &draft) {
-                            home::tr("Approval request copied. Share it with your vault administrator.", "Se copió la solicitud de autorización. Compártela con el administrador de la bóveda.")
+                            home::tr(
+                                "Approval request copied. Share it with your vault administrator.",
+                                "Se copió la solicitud de autorización. Compártela con el administrador de la bóveda.",
+                            )
                         } else {
-                            home::tr("Could not copy the approval request.", "No se pudo copiar la solicitud de autorización.")
+                            home::tr(
+                                "Could not copy the approval request.",
+                                "No se pudo copiar la solicitud de autorización.",
+                            )
                         },
                     ),
                     Ok(_) => {}
@@ -7648,7 +9285,13 @@ fn poll(window: HWND) {
                             current.as_ref().is_some_and(AppPage::needs_choice)
                         }) =>
                     {
-                        status(window, home::tr("No other approved app is available for this file.", "No hay otro programa autorizado para este archivo."));
+                        status(
+                            window,
+                            home::tr(
+                                "No other approved app is available for this file.",
+                                "No hay otro programa autorizado para este archivo.",
+                            ),
+                        );
                     }
                     ProfilePicker::ResumeEdit
                         if selected_profile(window, (request.vault, request.resource))
@@ -7663,7 +9306,10 @@ fn poll(window: HWND) {
                     {
                         status(
                             window,
-                            home::tr("No approved editing app is available for this file.", "Ningún programa tiene autorización para editar este archivo."),
+                            home::tr(
+                                "No approved editing app is available for this file.",
+                                "Ningún programa tiene autorización para editar este archivo.",
+                            ),
                         );
                     }
                     _ => choose_profile(window, picker),
@@ -7691,7 +9337,13 @@ fn poll(window: HWND) {
                 return;
             }
             if page.entries.is_empty() {
-                status(window, home::tr("No approved app is available for this shared file.", "No hay un programa autorizado para este archivo compartido."));
+                status(
+                    window,
+                    home::tr(
+                        "No approved app is available for this shared file.",
+                        "No hay un programa autorizado para este archivo compartido.",
+                    ),
+                );
                 return;
             }
             if !choose_app && request.after.is_none() && !page.more && page.entries.len() == 1 {
@@ -7904,10 +9556,17 @@ fn poll(window: HWND) {
                         && let Some(path) = source.original_location()
                     {
                         let path = path.to_owned();
-                        run_request(window, crate::window::home::tr("Opening the original source folder…", "Abriendo la carpeta de origen…"), move || {
-                            open_original_folder(&path)?;
-                            Ok(Completed::OriginalFolderOpened)
-                        });
+                        run_request(
+                            window,
+                            crate::window::home::tr(
+                                "Opening the original source folder…",
+                                "Abriendo la carpeta de origen…",
+                            ),
+                            move || {
+                                open_original_folder(&path)?;
+                                Ok(Completed::OriginalFolderOpened)
+                            },
+                        );
                     }
                 }
                 Ok(MigrationAction::Close) => {}
@@ -7928,12 +9587,24 @@ fn poll(window: HWND) {
             );
             let next = dialogs::task_dialog(
                 window,
-                localized_wide!("Mexasafe · Folder migration", "Mexasafe · Migración de carpeta"),
+                localized_wide!(
+                    "Mexasafe · Folder migration",
+                    "Mexasafe · Migración de carpeta"
+                ),
                 localized_wide!("Explorer shortcut created", "Acceso directo creado"),
                 &content,
                 &[
-                    dialogs::task_button(OPEN, localized_wide!("Open protected view", "Abrir vista protegida")),
-                    dialogs::task_button(SHOW, localized_wide!("Show shortcut in Explorer", "Ver acceso directo en el Explorador")),
+                    dialogs::task_button(
+                        OPEN,
+                        localized_wide!("Open protected view", "Abrir vista protegida"),
+                    ),
+                    dialogs::task_button(
+                        SHOW,
+                        localized_wide!(
+                            "Show shortcut in Explorer",
+                            "Ver acceso directo en el Explorador"
+                        ),
+                    ),
                 ],
                 true,
             );
@@ -7944,7 +9615,13 @@ fn poll(window: HWND) {
                     let result = reveal(&path);
                     Ok(Completed::ShortcutShown(path, result))
                 }),
-                Ok(_) => status(window, crate::window::home::tr("Explorer shortcut created.", "Se creó el acceso directo en el Explorador.")),
+                Ok(_) => status(
+                    window,
+                    crate::window::home::tr(
+                        "Explorer shortcut created.",
+                        "Se creó el acceso directo en el Explorador.",
+                    ),
+                ),
                 Err(reason) => status(window, reason),
             }
             return;
@@ -7958,10 +9635,22 @@ fn poll(window: HWND) {
             );
             let next = dialogs::task_dialog(
                 window,
-                localized_wide!("Mexasafe · Protected file shortcut created", "Mexasafe · Acceso directo a archivo protegido creado"),
-                localized_wide!("Protected file shortcut created", "Se creó el acceso directo al archivo protegido"),
+                localized_wide!(
+                    "Mexasafe · Protected file shortcut created",
+                    "Mexasafe · Acceso directo a archivo protegido creado"
+                ),
+                localized_wide!(
+                    "Protected file shortcut created",
+                    "Se creó el acceso directo al archivo protegido"
+                ),
                 &detail,
-                &[dialogs::task_button(SHOW, localized_wide!("Show shortcut in Explorer", "Ver acceso directo en el Explorador"))],
+                &[dialogs::task_button(
+                    SHOW,
+                    localized_wide!(
+                        "Show shortcut in Explorer",
+                        "Ver acceso directo en el Explorador"
+                    ),
+                )],
                 true,
             );
             set_controls(window, true);
@@ -7970,25 +9659,49 @@ fn poll(window: HWND) {
                     let result = reveal(&path);
                     Ok(Completed::ShortcutShown(path, result))
                 }),
-                Ok(_) => status(window, crate::window::home::tr("Explorer shortcut created.", "Se creó el acceso directo en el Explorador.")),
+                Ok(_) => status(
+                    window,
+                    crate::window::home::tr(
+                        "Explorer shortcut created.",
+                        "Se creó el acceso directo en el Explorador.",
+                    ),
+                ),
                 Err(reason) => status(window, reason),
             }
             return;
         }
-        Ok(Completed::ExplorerOpened) => status(window, home::tr("Opened Mexasafe in File Explorer.", "Se abrió Mexasafe en el Explorador de archivos.")),
+        Ok(Completed::ExplorerOpened) => status(
+            window,
+            home::tr(
+                "Opened Mexasafe in File Explorer.",
+                "Se abrió Mexasafe en el Explorador de archivos.",
+            ),
+        ),
         Ok(Completed::OriginalFolderOpened) => status(
             window,
-            home::tr("Opened the original source folder. Files there remain outside vault protection.", "Se abrió la carpeta de origen. La bóveda no protege los archivos de esa carpeta."),
+            home::tr(
+                "Opened the original source folder. Files there remain outside vault protection.",
+                "Se abrió la carpeta de origen. La bóveda no protege los archivos de esa carpeta.",
+            ),
         ),
         Ok(Completed::ShortcutShown(path, result)) => {
             set_controls(window, true);
             match result {
-                Ok(()) => status(window, home::tr("Explorer selected the shortcut.", "El Explorador seleccionó el acceso directo.")),
+                Ok(()) => status(
+                    window,
+                    home::tr(
+                        "Explorer selected the shortcut.",
+                        "El Explorador seleccionó el acceso directo.",
+                    ),
+                ),
                 Err(reason) => {
                     let content = format!("{reason}\n\n{}", path.display());
                     let _ = dialogs::task_dialog(
                         window,
-                        localized_wide!("Mexasafe · Shortcut location", "Mexasafe · Ubicación del acceso directo"),
+                        localized_wide!(
+                            "Mexasafe · Shortcut location",
+                            "Mexasafe · Ubicación del acceso directo"
+                        ),
                         localized_wide!("Shortcut location", "Ubicación del acceso directo"),
                         &content,
                         &[],
@@ -8042,7 +9755,10 @@ fn poll(window: HWND) {
         Ok(Completed::KeyAssociated(scope)) => {
             status(
                 window,
-                crate::window::home::tr("Security key linked. Open a protected file to request access.", "Llave vinculada. Abre un archivo protegido para solicitar acceso."),
+                crate::window::home::tr(
+                    "Security key linked. Open a protected file to request access.",
+                    "Llave vinculada. Abre un archivo protegido para solicitar acceso.",
+                ),
             );
             set_controls(window, true);
             if let Some(resource) = scope.resume_file {
@@ -8312,7 +10028,11 @@ fn monitor_open(
     let (label, cancel_button) = slot.controls();
     let shared = matches!(subject, OpenSubject::SharedFile(..));
     if matches!(slot, OpenMonitorSlot::Handoff) {
-        set_label(window, cancel_button, home::tr("Cancel switch", "Cancelar cambio"));
+        set_label(
+            window,
+            cancel_button,
+            home::tr("Cancel switch", "Cancelar cambio"),
+        );
     } else {
         set_label(
             window,
@@ -8327,10 +10047,22 @@ fn monitor_open(
     slot.monitor().with(|monitor| monitor.take());
     enable_workspace_handoff(window, false);
     enable_cancel(window, slot, false);
-    show_open_status(window, slot, &description, home::tr("Open request pending.", "Solicitud de apertura pendiente."));
+    show_open_status(
+        window,
+        slot,
+        &description,
+        home::tr("Open request pending.", "Solicitud de apertura pendiente."),
+    );
     // SAFETY: the timer sends messages on the window's existing UI thread.
     if unsafe { SetTimer(window, OPEN_TIMER, 150, None) } == 0 {
-        set_label(window, label, home::tr("Could not monitor the protected session.", "No se pudo supervisar la sesión protegida."));
+        set_label(
+            window,
+            label,
+            home::tr(
+                "Could not monitor the protected session.",
+                "No se pudo supervisar la sesión protegida.",
+            ),
+        );
         return;
     }
     let (send, receive) = mpsc::sync_channel(1);
@@ -8393,7 +10125,14 @@ fn monitor_open(
         .is_err()
     {
         stop_open_timer_if_idle(window);
-        set_label(window, label, home::tr("Could not monitor the protected session.", "No se pudo supervisar la sesión protegida."));
+        set_label(
+            window,
+            label,
+            home::tr(
+                "Could not monitor the protected session.",
+                "No se pudo supervisar la sesión protegida.",
+            ),
+        );
         return;
     }
     slot.monitor().with(|monitor| {
@@ -8456,11 +10195,18 @@ fn control_scoped_open(window: HWND, slot: OpenMonitorSlot, expected: Option<Ope
             slot,
             &description,
             match (command, subject) {
-                (OpenControl::Lock, _) => home::tr("Locking protected session…", "Bloqueando la sesión protegida…"),
-                (OpenControl::Cancel, OpenSubject::SharedFile(..)) => {
-                    home::tr("Disconnecting the shared view…", "Desconectando la vista compartida…")
-                }
-                (OpenControl::Cancel, _) => home::tr("Canceling the pending request…", "Cancelando la solicitud pendiente…"),
+                (OpenControl::Lock, _) => home::tr(
+                    "Locking protected session…",
+                    "Bloqueando la sesión protegida…",
+                ),
+                (OpenControl::Cancel, OpenSubject::SharedFile(..)) => home::tr(
+                    "Disconnecting the shared view…",
+                    "Desconectando la vista compartida…",
+                ),
+                (OpenControl::Cancel, _) => home::tr(
+                    "Canceling the pending request…",
+                    "Cancelando la solicitud pendiente…",
+                ),
             },
         );
     }
@@ -8571,8 +10317,10 @@ fn poll_open(window: HWND, slot: OpenMonitorSlot) {
         }
         let (message, done) = monitor.apply(update);
         let message = match message {
-            "The service could not confirm the session status." =>
-                home::tr(message, "El servicio no pudo confirmar el estado de la sesión."),
+            "The service could not confirm the session status." => home::tr(
+                message,
+                "El servicio no pudo confirmar el estado de la sesión.",
+            ),
             FOLDER_RETURNED | FOLDER_RETURNING => home::translate(STATUS_LABEL, message),
             _ => message,
         };
@@ -8606,7 +10354,10 @@ fn poll_open(window: HWND, slot: OpenMonitorSlot) {
         let mut description = if unencrypted_profile {
             format!(
                 "{} · {}",
-                home::tr(appearance::HOME_PROFILE_STATUS, "Perfil de Windows Home fuera del cifrado de Mexasafe"),
+                home::tr(
+                    appearance::HOME_PROFILE_STATUS,
+                    "Perfil de Windows Home fuera del cifrado de Mexasafe"
+                ),
                 monitor.description
             )
         } else {
@@ -8671,9 +10422,15 @@ fn poll_open(window: HWND, slot: OpenMonitorSlot) {
             )
         ) || unconfirmed
         {
-            home::tr("Earlier vault save confirmed", "Se confirmó un guardado anterior en la bóveda")
+            home::tr(
+                "Earlier vault save confirmed",
+                "Se confirmó un guardado anterior en la bóveda",
+            )
         } else {
-            home::tr("Vault save confirmed", "Se confirmó el guardado en la bóveda")
+            home::tr(
+                "Vault save confirmed",
+                "Se confirmó el guardado en la bóveda",
+            )
         };
         show_open_status(
             window,
@@ -8861,7 +10618,13 @@ fn poll_open(window: HWND, slot: OpenMonitorSlot) {
             && read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) =>
         {
             if state == OpenState::KeyMonitoringNeeded {
-                status(window, home::tr("Reconnect your security key to continue.", "Vuelve a conectar tu llave para continuar."));
+                status(
+                    window,
+                    home::tr(
+                        "Reconnect your security key to continue.",
+                        "Vuelve a conectar tu llave para continuar.",
+                    ),
+                );
             }
             SERVICE_DIALOG.set(true);
             let reconnect = enrollment::reconnect_for_access(window, state);
@@ -8928,11 +10691,20 @@ impl OpenMonitor {
                 self.can_lock = false;
                 if matches!(update, OpenUpdate::Retrying) {
                     (
-                        home::tr("Session status unconfirmed. Checking the original request again…", "Estado de sesión sin confirmar. Consultando la solicitud original…"),
+                        home::tr(
+                            "Session status unconfirmed. Checking the original request again…",
+                            "Estado de sesión sin confirmar. Consultando la solicitud original…",
+                        ),
                         false,
                     )
                 } else {
-                    (home::tr("The service could not verify this open receipt.", "El servicio no pudo verificar este comprobante de apertura."), true)
+                    (
+                        home::tr(
+                            "The service could not verify this open receipt.",
+                            "El servicio no pudo verificar este comprobante de apertura.",
+                        ),
+                        true,
+                    )
                 }
             }
             OpenUpdate::State(observation) => {
@@ -8975,156 +10747,234 @@ impl OpenMonitor {
                     Ok(OpenState::DeliveringDocument)
                         if shared && self.control_pending.is_some() =>
                     {
-                        home::tr("Disconnecting the shared view…", "Desconectando la vista compartida…")
+                        home::tr(
+                            "Disconnecting the shared view…",
+                            "Desconectando la vista compartida…",
+                        )
                     }
                     Ok(
                         OpenState::Pending
                         | OpenState::CheckingDirectory
                         | OpenState::ConnectingApplication
                         | OpenState::DeliveringDocument,
-                    ) if self.control_pending == Some(OpenControl::Cancel) => {
-                        home::tr("Canceling the pending request…", "Cancelando la solicitud pendiente…")
-                    }
-                    Ok(OpenState::Pending) => home::tr("Waiting for approval and the protected connection.", "Esperando autorización y conexión protegida."),
-                    Ok(OpenState::CheckingDirectory) => home::tr("Checking directory access.", "Verificando el acceso al directorio."),
+                    ) if self.control_pending == Some(OpenControl::Cancel) => home::tr(
+                        "Canceling the pending request…",
+                        "Cancelando la solicitud pendiente…",
+                    ),
+                    Ok(OpenState::Pending) => home::tr(
+                        "Waiting for approval and the protected connection.",
+                        "Esperando autorización y conexión protegida.",
+                    ),
+                    Ok(OpenState::CheckingDirectory) => home::tr(
+                        "Checking directory access.",
+                        "Verificando el acceso al directorio.",
+                    ),
                     Ok(OpenState::ConnectingApplication) => {
                         if matches!(self.subject, OpenSubject::ProtectedFolder(..)) {
-                            home::tr("Preparing the protected folder.", "Preparando la carpeta protegida.")
+                            home::tr(
+                                "Preparing the protected folder.",
+                                "Preparando la carpeta protegida.",
+                            )
                         } else {
-                            home::tr("Waiting for the approved app to establish a protected connection.", "Esperando a que el programa autorizado establezca una conexión protegida.")
+                            home::tr(
+                                "Waiting for the approved app to establish a protected connection.",
+                                "Esperando a que el programa autorizado establezca una conexión protegida.",
+                            )
                         }
                     }
-                    Ok(OpenState::WorkspaceStorageFull) => {
-                        home::tr("There is not enough disk space to open this file.", "No hay espacio suficiente en el disco para abrir el archivo.")
-                    }
+                    Ok(OpenState::WorkspaceStorageFull) => home::tr(
+                        "There is not enough disk space to open this file.",
+                        "No hay espacio suficiente en el disco para abrir el archivo.",
+                    ),
                     Ok(OpenState::KeyMonitoringNeeded) => enrollment::association_needed(),
-                    Ok(OpenState::CheckpointUnavailable) => {
-                        home::tr("No checkpoint is available for the current version. Choose Open saved version to continue.", "Esta versión no tiene un punto de control. Elige Abrir versión guardada para continuar.")
-                    }
+                    Ok(OpenState::CheckpointUnavailable) => home::tr(
+                        "No checkpoint is available for the current version. Choose Open saved version to continue.",
+                        "Esta versión no tiene un punto de control. Elige Abrir versión guardada para continuar.",
+                    ),
                     Ok(
                         state @ (OpenState::KeyRemoved | OpenState::KeyRemovedWithUnsavedChanges),
                     ) => enrollment::key_removed_message(state),
-                    Ok(OpenState::HandoffSourceUnavailable) => {
-                        home::tr("The source session or version is no longer available.", "La sesión o versión de origen ya no está disponible.")
-                    }
-                    Ok(OpenState::WorkspaceUnavailable) => {
-                        home::tr("Mexasafe could not open this. Try again shortly. If a folder does not unlock, move any files left at its original location to another folder and unlock again.", "Mexasafe no pudo abrirlo. Inténtalo en unos momentos. Si una carpeta no se desbloquea, mueve a otra carpeta los archivos que estén en su ubicación original y vuelve a desbloquear.")
-                    }
-                    Ok(OpenState::ApplicationLaunchFailed) => {
-                        home::tr("The approved app could not start in a protected session.", "El programa autorizado no pudo iniciar una sesión protegida.")
-                    }
-                    Ok(OpenState::ApplicationModuleUnavailable) => {
-                        home::tr("The service could not verify a required app component.", "El servicio no pudo verificar un componente necesario del programa.")
-                    }
-                    Ok(OpenState::ApplicationDidNotConnect) => {
-                        home::tr("The approved app did not establish a protected connection.", "El programa autorizado no estableció una conexión protegida.")
-                    }
-                    Ok(OpenState::Active) if shared && self.control_pending.is_some() => {
-                        home::tr("Disconnecting the shared view…", "Desconectando la vista compartida…")
-                    }
+                    Ok(OpenState::HandoffSourceUnavailable) => home::tr(
+                        "The source session or version is no longer available.",
+                        "La sesión o versión de origen ya no está disponible.",
+                    ),
+                    Ok(OpenState::WorkspaceUnavailable) => home::tr(
+                        "Mexasafe could not open this. Try again shortly. If a folder does not unlock, move any files left at its original location to another folder and unlock again.",
+                        "Mexasafe no pudo abrirlo. Inténtalo en unos momentos. Si una carpeta no se desbloquea, mueve a otra carpeta los archivos que estén en su ubicación original y vuelve a desbloquear.",
+                    ),
+                    Ok(OpenState::ApplicationLaunchFailed) => home::tr(
+                        "The approved app could not start in a protected session.",
+                        "El programa autorizado no pudo iniciar una sesión protegida.",
+                    ),
+                    Ok(OpenState::ApplicationModuleUnavailable) => home::tr(
+                        "The service could not verify a required app component.",
+                        "El servicio no pudo verificar un componente necesario del programa.",
+                    ),
+                    Ok(OpenState::ApplicationDidNotConnect) => home::tr(
+                        "The approved app did not establish a protected connection.",
+                        "El programa autorizado no estableció una conexión protegida.",
+                    ),
+                    Ok(OpenState::Active) if shared && self.control_pending.is_some() => home::tr(
+                        "Disconnecting the shared view…",
+                        "Desconectando la vista compartida…",
+                    ),
                     Ok(
                         OpenState::Active
                         | OpenState::SavePaused
                         | OpenState::SaveBlockedByProtection
                         | OpenState::SaveBusy
                         | OpenState::Reverifying,
-                    ) if self.control_pending == Some(OpenControl::Lock) => {
-                        home::tr("Locking protected session…", "Bloqueando la sesión protegida…")
-                    }
-                    Ok(OpenState::Active) if shared => home::tr("Shared file session active.", "Sesión activa del archivo compartido."),
+                    ) if self.control_pending == Some(OpenControl::Lock) => home::tr(
+                        "Locking protected session…",
+                        "Bloqueando la sesión protegida…",
+                    ),
+                    Ok(OpenState::Active) if shared => home::tr(
+                        "Shared file session active.",
+                        "Sesión activa del archivo compartido.",
+                    ),
                     Ok(OpenState::Active)
                         if matches!(self.subject, OpenSubject::ProtectedFolder(..)) =>
                     {
-                        home::tr("Folder unlocked. Open it at its original location in File Explorer.", "Carpeta desbloqueada. Ábrela en su ubicación original en el Explorador de archivos.")
+                        home::tr(
+                            "Folder unlocked. Open it at its original location in File Explorer.",
+                            "Carpeta desbloqueada. Ábrela en su ubicación original en el Explorador de archivos.",
+                        )
                     }
                     Ok(OpenState::Active) if matches!(self.subject, OpenSubject::Hosting(..)) => {
                         sharing::hosting_status(OpenState::Active)
                     }
-                    Ok(OpenState::Active) => home::tr("Protected session active.", "Sesión protegida activa."),
-                    Ok(OpenState::SaveBlockedByProtection) => {
-                        home::tr("Endpoint protection paused this save.", "La protección del equipo detuvo este guardado.")
+                    Ok(OpenState::Active) => {
+                        home::tr("Protected session active.", "Sesión protegida activa.")
                     }
-                    Ok(OpenState::SaveUnconfirmed) => {
-                        home::tr("Save outcome unconfirmed. Reopen the file to check the vault version.", "Guardado sin confirmar. Vuelve a abrir el archivo para comprobar la versión en la bóveda.")
-                    }
-                    Ok(OpenState::UnsavedChangesDiscarded) => {
-                        home::tr("The protected session ended. Unsaved changes were discarded.", "Terminó la sesión protegida. Se descartaron los cambios sin guardar.")
-                    }
-                    Ok(OpenState::ShareAccessRevoked) => {
-                        home::tr("The vault owner revoked access to this file.", "El propietario de la bóveda retiró el acceso a este archivo.")
-                    }
-                    Ok(OpenState::ShareAccessRevokedWithUnsavedChanges) => {
-                        home::tr("The vault owner revoked file access. Unsaved changes were discarded.", "El propietario de la bóveda retiró el acceso al archivo. Se descartaron los cambios sin guardar.")
-                    }
-                    Ok(OpenState::SaveBusy) => {
-                        home::tr("The vault is busy. Try saving again from the protected app.", "La bóveda está ocupada. Vuelve a guardar desde el programa protegido.")
-                    }
-                    Ok(OpenState::Reverifying) => {
-                        home::tr("Verify with your security key to keep this file open.", "Verifica tu identidad con la llave para mantener abierto este archivo.")
-                    }
-                    Ok(OpenState::ReverificationEnded) => {
-                        home::tr("Verification ended and access was revoked. Reopen the file to verify again.", "Terminó la verificación y se retiró el acceso. Vuelve a abrir el archivo para verificar tu identidad.")
-                    }
-                    Ok(OpenState::SavePaused) => {
-                        home::tr("Save paused because storage is full or has reached its limit. The last saved version is available.", "Se pausó el guardado por falta de espacio o por alcanzar el límite. La última versión guardada está disponible.")
-                    }
-                    Ok(OpenState::Revoking) if self.canceled => {
-                        home::tr("Open canceled. The service is cleaning up.", "Apertura cancelada. El servicio está cerrando la sesión.")
-                    }
+                    Ok(OpenState::SaveBlockedByProtection) => home::tr(
+                        "Endpoint protection paused this save.",
+                        "La protección del equipo detuvo este guardado.",
+                    ),
+                    Ok(OpenState::SaveUnconfirmed) => home::tr(
+                        "Save outcome unconfirmed. Reopen the file to check the vault version.",
+                        "Guardado sin confirmar. Vuelve a abrir el archivo para comprobar la versión en la bóveda.",
+                    ),
+                    Ok(OpenState::UnsavedChangesDiscarded) => home::tr(
+                        "The protected session ended. Unsaved changes were discarded.",
+                        "Terminó la sesión protegida. Se descartaron los cambios sin guardar.",
+                    ),
+                    Ok(OpenState::ShareAccessRevoked) => home::tr(
+                        "The vault owner revoked access to this file.",
+                        "El propietario de la bóveda retiró el acceso a este archivo.",
+                    ),
+                    Ok(OpenState::ShareAccessRevokedWithUnsavedChanges) => home::tr(
+                        "The vault owner revoked file access. Unsaved changes were discarded.",
+                        "El propietario de la bóveda retiró el acceso al archivo. Se descartaron los cambios sin guardar.",
+                    ),
+                    Ok(OpenState::SaveBusy) => home::tr(
+                        "The vault is busy. Try saving again from the protected app.",
+                        "La bóveda está ocupada. Vuelve a guardar desde el programa protegido.",
+                    ),
+                    Ok(OpenState::Reverifying) => home::tr(
+                        "Verify with your security key to keep this file open.",
+                        "Verifica tu identidad con la llave para mantener abierto este archivo.",
+                    ),
+                    Ok(OpenState::ReverificationEnded) => home::tr(
+                        "Verification ended and access was revoked. Reopen the file to verify again.",
+                        "Terminó la verificación y se retiró el acceso. Vuelve a abrir el archivo para verificar tu identidad.",
+                    ),
+                    Ok(OpenState::SavePaused) => home::tr(
+                        "Save paused because storage is full or has reached its limit. The last saved version is available.",
+                        "Se pausó el guardado por falta de espacio o por alcanzar el límite. La última versión guardada está disponible.",
+                    ),
+                    Ok(OpenState::Revoking) if self.canceled => home::tr(
+                        "Open canceled. The service is cleaning up.",
+                        "Apertura cancelada. El servicio está cerrando la sesión.",
+                    ),
                     Ok(OpenState::Revoking) if matches!(self.subject, OpenSubject::File { .. }) => {
-                        home::tr("Locking protected session. Access ended. Closing the protected app.", "Bloqueando la sesión protegida. El acceso terminó. Cerrando el programa.")
+                        home::tr(
+                            "Locking protected session. Access ended. Closing the protected app.",
+                            "Bloqueando la sesión protegida. El acceso terminó. Cerrando el programa.",
+                        )
                     }
-                    Ok(OpenState::Revoking) => {
-                        home::tr("Access ended. The service is cleaning up the session.", "El acceso terminó. El servicio está cerrando la sesión.")
-                    }
-                    Ok(OpenState::Ended) if shared && self.canceled => {
-                        home::tr("Disconnected from the shared file.", "Se desconectó el archivo compartido.")
-                    }
-                    Ok(OpenState::Ended) if self.canceled => home::tr("The open request was canceled.", "Se canceló la solicitud de apertura."),
-                    Ok(OpenState::Ended) if self.locked => home::tr("The protected folder is closed.", "La carpeta protegida está cerrada."),
+                    Ok(OpenState::Revoking) => home::tr(
+                        "Access ended. The service is cleaning up the session.",
+                        "El acceso terminó. El servicio está cerrando la sesión.",
+                    ),
+                    Ok(OpenState::Ended) if shared && self.canceled => home::tr(
+                        "Disconnected from the shared file.",
+                        "Se desconectó el archivo compartido.",
+                    ),
+                    Ok(OpenState::Ended) if self.canceled => home::tr(
+                        "The open request was canceled.",
+                        "Se canceló la solicitud de apertura.",
+                    ),
+                    Ok(OpenState::Ended) if self.locked => home::tr(
+                        "The protected folder is closed.",
+                        "La carpeta protegida está cerrada.",
+                    ),
                     Ok(OpenState::Ended) if matches!(self.subject, OpenSubject::Hosting(..)) => {
                         sharing::hosting_status(OpenState::Ended)
                     }
-                    Ok(OpenState::Ended) => home::tr("The request ended. Reopen to request access again.", "Terminó la solicitud. Vuelve a abrir para solicitar acceso."),
-                    Ok(OpenState::ApprovalCanceled) => home::tr("Folder approval was canceled.", "Se canceló la autorización de la carpeta."),
-                    Ok(OpenState::ApplicationChangeRequested) => {
-                        home::tr("Choose another approved app to request fresh access.", "Elige otro programa autorizado para volver a solicitar acceso.")
-                    }
-                    Ok(OpenState::FolderImportRequested) => {
-                        home::tr("Choose the files to import in Mexasafe.", "Elige los archivos que quieras importar en Mexasafe.")
-                    }
-                    Ok(OpenState::FolderAppReviewRequested) => {
-                        home::tr("Continue the app review request in the Mexasafe desktop.", "Continúa la solicitud de revisión del programa en Mexasafe.")
-                    }
-                    Ok(OpenState::FolderManagementRequested) => {
-                        home::tr("Continue in Manage vault in the Mexasafe desktop.", "Continúa en Administrar bóveda en Mexasafe.")
-                    }
-                    Ok(OpenState::ApprovalExpired) => home::tr("Folder approval timed out.", "Venció el plazo para autorizar la carpeta."),
-                    Ok(OpenState::VersionChanged) => {
-                        home::tr("The file version changed. Reopen the file to work from the version in the vault.", "La versión cambió. Vuelve a abrir el archivo para usar la versión de la bóveda.")
-                    }
-                    Ok(OpenState::DeliveringDocument) if shared => {
-                        home::tr("Receiving the file from the verified main PC…", "Recibiendo el archivo del equipo principal verificado…")
-                    }
-                    Ok(OpenState::DeliveringDocument) => {
-                        home::tr("Preparing the approved file for delivery…", "Preparando el envío del archivo autorizado…")
-                    }
-                    Ok(OpenState::DeliveryTimedOut) => home::tr("Delivery of the approved file timed out.", "Venció el plazo de entrega del archivo autorizado."),
-                    Ok(OpenState::DeliveryOverProfileLimit) if shared => {
-                        home::tr("This file exceeds a shared access size limit.", "El archivo supera el límite de tamaño para acceso compartido.")
-                    }
-                    Ok(OpenState::DeliveryOverProfileLimit) => {
-                        home::tr("This file exceeds the approved app's file size limit.", "El archivo supera el límite de tamaño del programa autorizado.")
-                    }
-                    Ok(OpenState::IntegrityFailed) if shared => {
-                        home::tr("The main PC could not verify this file version.", "El equipo principal no pudo verificar esta versión del archivo.")
-                    }
-                    Ok(OpenState::IntegrityFailed) => {
-                        home::tr("File integrity check failed. The protected session ended.", "Falló la comprobación de integridad del archivo. Terminó la sesión protegida.")
-                    }
-                    Ok(OpenState::SharedHostUnavailable) => {
-                        home::tr("The main PC could no longer confirm shared access.", "El equipo principal ya no pudo confirmar el acceso compartido.")
-                    }
+                    Ok(OpenState::Ended) => home::tr(
+                        "The request ended. Reopen to request access again.",
+                        "Terminó la solicitud. Vuelve a abrir para solicitar acceso.",
+                    ),
+                    Ok(OpenState::ApprovalCanceled) => home::tr(
+                        "Folder approval was canceled.",
+                        "Se canceló la autorización de la carpeta.",
+                    ),
+                    Ok(OpenState::ApplicationChangeRequested) => home::tr(
+                        "Choose another approved app to request fresh access.",
+                        "Elige otro programa autorizado para volver a solicitar acceso.",
+                    ),
+                    Ok(OpenState::FolderImportRequested) => home::tr(
+                        "Choose the files to import in Mexasafe.",
+                        "Elige los archivos que quieras importar en Mexasafe.",
+                    ),
+                    Ok(OpenState::FolderAppReviewRequested) => home::tr(
+                        "Continue the app review request in the Mexasafe desktop.",
+                        "Continúa la solicitud de revisión del programa en Mexasafe.",
+                    ),
+                    Ok(OpenState::FolderManagementRequested) => home::tr(
+                        "Continue in Manage vault in the Mexasafe desktop.",
+                        "Continúa en Administrar bóveda en Mexasafe.",
+                    ),
+                    Ok(OpenState::ApprovalExpired) => home::tr(
+                        "Folder approval timed out.",
+                        "Venció el plazo para autorizar la carpeta.",
+                    ),
+                    Ok(OpenState::VersionChanged) => home::tr(
+                        "The file version changed. Reopen the file to work from the version in the vault.",
+                        "La versión cambió. Vuelve a abrir el archivo para usar la versión de la bóveda.",
+                    ),
+                    Ok(OpenState::DeliveringDocument) if shared => home::tr(
+                        "Receiving the file from the verified main PC…",
+                        "Recibiendo el archivo del equipo principal verificado…",
+                    ),
+                    Ok(OpenState::DeliveringDocument) => home::tr(
+                        "Preparing the approved file for delivery…",
+                        "Preparando el envío del archivo autorizado…",
+                    ),
+                    Ok(OpenState::DeliveryTimedOut) => home::tr(
+                        "Delivery of the approved file timed out.",
+                        "Venció el plazo de entrega del archivo autorizado.",
+                    ),
+                    Ok(OpenState::DeliveryOverProfileLimit) if shared => home::tr(
+                        "This file exceeds a shared access size limit.",
+                        "El archivo supera el límite de tamaño para acceso compartido.",
+                    ),
+                    Ok(OpenState::DeliveryOverProfileLimit) => home::tr(
+                        "This file exceeds the approved app's file size limit.",
+                        "El archivo supera el límite de tamaño del programa autorizado.",
+                    ),
+                    Ok(OpenState::IntegrityFailed) if shared => home::tr(
+                        "The main PC could not verify this file version.",
+                        "El equipo principal no pudo verificar esta versión del archivo.",
+                    ),
+                    Ok(OpenState::IntegrityFailed) => home::tr(
+                        "File integrity check failed. The protected session ended.",
+                        "Falló la comprobación de integridad del archivo. Terminó la sesión protegida.",
+                    ),
+                    Ok(OpenState::SharedHostUnavailable) => home::tr(
+                        "The main PC could no longer confirm shared access.",
+                        "El equipo principal ya no pudo confirmar el acceso compartido.",
+                    ),
                     Err(reason) => reason,
                 };
                 (message, state.map_or(true, OpenState::is_terminal))
@@ -9136,14 +10986,23 @@ impl OpenMonitor {
                         self.can_cancel = false;
                         self.canceled = true;
                         if matches!(self.subject, OpenSubject::SharedFile(..)) {
-                            home::tr("Shared access ended. The service is cleaning up.", "El acceso compartido terminó. El servicio está cerrando la sesión.")
+                            home::tr(
+                                "Shared access ended. The service is cleaning up.",
+                                "El acceso compartido terminó. El servicio está cerrando la sesión.",
+                            )
                         } else {
-                            home::tr("Open canceled. The service is cleaning up.", "Apertura cancelada. El servicio está cerrando la sesión.")
+                            home::tr(
+                                "Open canceled. The service is cleaning up.",
+                                "Apertura cancelada. El servicio está cerrando la sesión.",
+                            )
                         }
                     }
                     Ok(OpenCancellation::NoLongerPending) => {
                         self.can_cancel = false;
-                        home::tr("The open request is no longer pending.", "La solicitud de apertura ya no está pendiente.")
+                        home::tr(
+                            "The open request is no longer pending.",
+                            "La solicitud de apertura ya no está pendiente.",
+                        )
                     }
                     Err(reason) => reason,
                 };
@@ -9156,7 +11015,13 @@ impl OpenMonitor {
                 match result {
                     Ok(()) => {
                         self.locked = true;
-                        (home::tr("Access ended. Closing the protected app…", "El acceso terminó. Cerrando el programa protegido…"), false)
+                        (
+                            home::tr(
+                                "Access ended. Closing the protected app…",
+                                "El acceso terminó. Cerrando el programa protegido…",
+                            ),
+                            false,
+                        )
                     }
                     Err(reason) => (reason, false),
                 }
@@ -9174,11 +11039,21 @@ fn open_status_prefix(slot: OpenMonitorSlot) -> &'static str {
 
 fn open_description(subject: OpenSubject) -> String {
     match subject {
-        OpenSubject::File { resource, .. } => localized_format!("Resource {}", "Recurso {}", identifier_text(resource)),
-        OpenSubject::SharedFile(_, resource) => {
-            localized_format!("Shared file {}", "Archivo compartido {}", identifier_text(resource))
+        OpenSubject::File { resource, .. } => {
+            localized_format!("Resource {}", "Recurso {}", identifier_text(resource))
         }
-        OpenSubject::Hosting(_, resource) => localized_format!("Hosting file {}", "Alojando archivo {}", identifier_text(resource)),
+        OpenSubject::SharedFile(_, resource) => {
+            localized_format!(
+                "Shared file {}",
+                "Archivo compartido {}",
+                identifier_text(resource)
+            )
+        }
+        OpenSubject::Hosting(_, resource) => localized_format!(
+            "Hosting file {}",
+            "Alojando archivo {}",
+            identifier_text(resource)
+        ),
         OpenSubject::Database(resource, access) => {
             let scope = match access {
                 Access::Read => home::tr("read only", "solo lectura"),
@@ -9186,16 +11061,38 @@ fn open_description(subject: OpenSubject) -> String {
                 Access::ReadWrite => home::tr("read and write", "lectura y escritura"),
                 access => access.label(),
             };
-            localized_format!("Database {} · {scope}", "Base de datos {} · {scope}", identifier_text(resource))
+            localized_format!(
+                "Database {} · {scope}",
+                "Base de datos {} · {scope}",
+                identifier_text(resource)
+            )
         }
-        OpenSubject::Folder(_, count) => localized_format!("Folder metadata for {count} files", "Metadatos de la carpeta para {count} archivos"),
-        OpenSubject::VaultFiles(_, _, true) => home::tr("File Explorer folder unlock", "Desbloqueo de carpeta en el Explorador").to_owned(),
-        OpenSubject::VaultFiles(_, count, false) => localized_format!("Vault unlock for {count} files", "Desbloqueo de bóveda para {count} archivos"),
-        OpenSubject::ProtectedFolder(..) => home::tr("Protected folder", "Carpeta protegida").into(),
-        OpenSubject::MigratedFolder(folder) if folder.presentation.uses_explorer() => {
-            home::tr("Open protected folder in Explorer", "Abrir carpeta protegida en el Explorador").into()
+        OpenSubject::Folder(_, count) => localized_format!(
+            "Folder metadata for {count} files",
+            "Metadatos de la carpeta para {count} archivos"
+        ),
+        OpenSubject::VaultFiles(_, _, true) => home::tr(
+            "File Explorer folder unlock",
+            "Desbloqueo de carpeta en el Explorador",
+        )
+        .to_owned(),
+        OpenSubject::VaultFiles(_, count, false) => localized_format!(
+            "Vault unlock for {count} files",
+            "Desbloqueo de bóveda para {count} archivos"
+        ),
+        OpenSubject::ProtectedFolder(..) => {
+            home::tr("Protected folder", "Carpeta protegida").into()
         }
-        OpenSubject::MigratedFolder(_) => home::tr("Migrated folder metadata", "Metadatos de la carpeta migrada").into(),
+        OpenSubject::MigratedFolder(folder) if folder.presentation.uses_explorer() => home::tr(
+            "Open protected folder in Explorer",
+            "Abrir carpeta protegida en el Explorador",
+        )
+        .into(),
+        OpenSubject::MigratedFolder(_) => home::tr(
+            "Migrated folder metadata",
+            "Metadatos de la carpeta migrada",
+        )
+        .into(),
     }
 }
 
@@ -9213,8 +11110,14 @@ fn show_shared_disconnect(window: HWND, vault: VaultId) {
         window,
         localized_wide!("Mexasafe · Shared vault", "Mexasafe · Bóveda compartida"),
         localized_wide!("Shared access ended", "Terminó el acceso compartido"),
-        home::tr("The main PC could no longer confirm shared access. Reconnect to verify the host and your key again.", "El equipo principal ya no pudo confirmar el acceso compartido. Vuelve a conectarte para verificar el equipo y tu llave."),
-        &[dialogs::task_button(RECONNECT, localized_wide!("Reconnect and verify", "Volver a conectar y verificar"))],
+        home::tr(
+            "The main PC could no longer confirm shared access. Reconnect to verify the host and your key again.",
+            "El equipo principal ya no pudo confirmar el acceso compartido. Vuelve a conectarte para verificar el equipo y tu llave.",
+        ),
+        &[dialogs::task_button(
+            RECONNECT,
+            localized_wide!("Reconnect and verify", "Volver a conectar y verificar"),
+        )],
         true,
     );
     if matches!(choice, Ok(RECONNECT)) && read_id(window, VAULT_FIELD).map(VaultId) == Some(vault) {
@@ -9482,11 +11385,20 @@ fn set_controls(window: HWND, enabled: bool) {
                 .is_some_and(|(_, _, page)| page.more)
         });
         let next = GetDlgItem(window, i32::from(NEXT_BUTTON));
-        ShowWindow(next, if more && !dashboard_visible() { SW_SHOWNA } else { SW_HIDE });
+        ShowWindow(
+            next,
+            if more && !dashboard_visible() {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
         EnableWindow(next, i32::from(enabled && more));
         EnableWindow(
             GetDlgItem(window, i32::from(UNLOCK_NAMES)),
-            i32::from(enabled && !KEY_API_UNAVAILABLE.get() && read_id(window, VAULT_FIELD).is_some()),
+            i32::from(
+                enabled && !KEY_API_UNAVAILABLE.get() && read_id(window, VAULT_FIELD).is_some(),
+            ),
         );
         let receipt = EXPORT_RECEIPT.with(|latest| *latest.borrow());
         let can_export = enabled
@@ -9857,20 +11769,24 @@ mod management_tests {
 
     #[test]
     fn switching_language_keeps_menu_actions_and_separators() {
-        let menu = || release_menu().into_iter()
-            .chain(more_menu())
-            .chain(sharing_database_menu())
-            .chain(vault_management_actions(true, true, true, false))
-            .map(|(id, caption)| {
-                let label = if id == 0 {
-                    assert!(caption.is_null());
-                    String::new()
-                } else {
-                    // SAFETY: Each command caption is a terminated static string.
-                    unsafe { windows::core::PCWSTR(caption).to_string() }.unwrap()
-                };
-                (id, label)
-            }).collect::<Vec<_>>();
+        let menu = || {
+            release_menu()
+                .into_iter()
+                .chain(more_menu())
+                .chain(sharing_database_menu())
+                .chain(vault_management_actions(true, true, true, false))
+                .map(|(id, caption)| {
+                    let label = if id == 0 {
+                        assert!(caption.is_null());
+                        String::new()
+                    } else {
+                        // SAFETY: Each command caption is a terminated static string.
+                        unsafe { windows::core::PCWSTR(caption).to_string() }.unwrap()
+                    };
+                    (id, label)
+                })
+                .collect::<Vec<_>>()
+        };
         home::in_language(false, || {
             let english = menu();
             home::in_language(true, || {

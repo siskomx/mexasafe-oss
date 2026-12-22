@@ -58,11 +58,11 @@ use super::{
 };
 
 mod collection;
+#[cfg(feature = "dokany-pilot")]
+pub(crate) mod dokany;
 pub(crate) mod protected_mount;
 mod protected_origin;
 pub(crate) mod protected_remote;
-#[cfg(feature = "dokany-pilot")]
-pub(crate) mod dokany;
 pub(super) use collection::CollectionFiles;
 
 pub(super) struct DeliveryDiagnostics {

@@ -304,7 +304,10 @@ mod tests {
         assert!(decode_sqlite_setup(&bytes[..used]).is_err());
         assert!(decode_postgres_setup(&bytes[..used - 1]).is_err());
         let used = encode_sqlserver_setup(&offer, &mut bytes).unwrap();
-        assert!(matches!(prompt::decode_initial_offer(&bytes[..used]), Ok(InitialOffer::SqlServerSetup(_))));
+        assert!(matches!(
+            prompt::decode_initial_offer(&bytes[..used]),
+            Ok(InitialOffer::SqlServerSetup(_))
+        ));
         assert!(decode_postgres_setup(&bytes[..used]).is_err());
         assert!(decode_sqlserver_setup(&bytes[..used - 1]).is_err());
         offer.scope.length = 1;
