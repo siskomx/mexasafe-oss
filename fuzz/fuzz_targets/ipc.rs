@@ -61,6 +61,7 @@ const HISTORY: document::Request<'_> = document::Request {
     command: document::Command::History {
         after: None,
         include_restore: true,
+        include_dates: true,
     },
 };
 const HISTORY_RESTORE: document::history_restore::Request = document::history_restore::Request {
@@ -93,6 +94,7 @@ const REMOVED_HISTORY: document::Request<'_> = document::Request {
     command: document::Command::RemovedHistory {
         after: None,
         include_restore: true,
+        include_dates: true,
     },
 };
 const BEGIN_SAVE: document::Request<'_> = document::Request {
@@ -125,6 +127,7 @@ const FOLDER_LIST: folder::Request = folder::Request {
     include_navigation: true,
     include_child_request: false,
     include_children: false,
+    include_dates: false,
 };
 const FOLDER_CHILDREN: folder::Request = folder::Request {
     include_child_request: true,
@@ -139,6 +142,7 @@ const FOLDER_SELECTION: folder::selection::Request = folder::selection::Request 
     version: VERSION,
     profile: ProfileId([7; 16]),
     mode: broker::Mode::View,
+    resume_checkpoint: false,
 };
 const FOLDER_STATUS_WITH_SAVE: folder::selection::StatusRequest =
     folder::selection::StatusRequest {
@@ -576,6 +580,7 @@ fn seeds() -> Vec<Vec<u8>> {
             vault: VAULT,
             resource: RESOURCE,
             profile: ProfileId([5; 16]),
+            mode: broker::Mode::View,
         })
         .to_vec(),
         broker::encode_shared_view_reply(broker::Reply {
@@ -586,6 +591,7 @@ fn seeds() -> Vec<Vec<u8>> {
         broker::encode_application_open(broker::ApplicationOpen {
             open,
             profile: Some(ProfileId([7; 16])),
+            resume_checkpoint: false,
         })
         .to_vec(),
         broker::encode_open_status(ID, RECEIPT).to_vec(),
@@ -595,6 +601,9 @@ fn seeds() -> Vec<Vec<u8>> {
             Ok(broker::OpenObservation {
                 state: broker::OpenState::Active,
                 last_save: Some(VERSION),
+                handoff_resource: None,
+                reduced_desktop_protection: false,
+                unencrypted_companion_profile: false,
             }),
         )
         .to_vec(),
@@ -617,6 +626,9 @@ fn seeds() -> Vec<Vec<u8>> {
             .encode_reply(Ok(folder::selection::Status {
                 state: broker::OpenState::Active,
                 last_save: Some(VERSION),
+                handoff_resource: None,
+                reduced_desktop_protection: false,
+                unencrypted_companion_profile: false,
             }))
             .0
             .to_vec(),
@@ -660,6 +672,7 @@ fn seeds() -> Vec<Vec<u8>> {
                     profile: ProfileId([7; 16]),
                     label: "Review tool".into(),
                     edit_granted: true,
+                    checkpoint_resume: false,
                 }],
                 more: false,
             }),
@@ -706,12 +719,14 @@ fn seeds() -> Vec<Vec<u8>> {
                         version: VERSION,
                         name: "notes",
                         length: 14,
+                        created_at: None,
                     },
                     folder::File {
                         resource: ResourceId([15; 16]),
                         version: VERSION,
                         name: "report",
                         length: 60,
+                        created_at: None,
                     },
                 ],
             }),
@@ -730,6 +745,7 @@ fn seeds() -> Vec<Vec<u8>> {
             user_label: "Synthetic user",
             application_label: "Protected folder",
             navigation_only: false,
+            app_access: false,
             files: [(RESOURCE, "notes"), (ResourceId([15; 16]), "report")]
                 .into_iter()
                 .map(|(resource, name)| prompt::folder::File { resource, name })
@@ -875,6 +891,7 @@ fn seeds() -> Vec<Vec<u8>> {
                     version: vault_protocol::VersionId([22; 16]),
                     length: 12,
                 }],
+                dates: None,
             }),
         },
         &mut docs,
