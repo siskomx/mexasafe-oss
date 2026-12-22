@@ -15,6 +15,7 @@ mod sqlite_access;
 pub mod sqlite_backup;
 mod sqlite_edit_checkpoints;
 mod sqlite_maintenance;
+mod sqlite_prune;
 mod sqlite_quota;
 mod sqlite_retention;
 pub mod workspace_checkpoint;

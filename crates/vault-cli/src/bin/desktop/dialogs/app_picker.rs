@@ -1,3 +1,4 @@
+use crate::window::home::tr;
 use std::ptr::null;
 
 use vault_protocol::{
@@ -55,15 +56,15 @@ struct Picker<'a> {
 impl Picker<'_> {
     fn access_label(&self, entry: &profiles::Entry) -> &'static str {
         if self.scope.metadata {
-            "File details"
+            tr("File details", "Detalles del archivo")
         } else if self.scope.resuming && entry.checkpoint_resume {
-            "Saved version or checkpoint"
+            tr("Saved version or checkpoint", "Versión guardada o punto de control")
         } else if self.scope.resuming {
-            "Open saved version"
+            tr("Open saved version", "Abrir versión guardada")
         } else if entry.edit_granted {
-            "View and edit"
+            tr("View and edit", "Ver y editar")
         } else {
-            "View only"
+            tr("View only", "Solo lectura")
         }
     }
 
@@ -115,7 +116,7 @@ pub(crate) fn choose_app(
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| picker.entries.get(index))
             .map(|entry| Some(AppChoice::Profile(entry.profile)))
-            .ok_or("Could not display the approved apps."),
+            .ok_or(tr("Could not display the approved apps.", "No se pudieron mostrar las aplicaciones autorizadas.")),
     }
 }
 
@@ -216,21 +217,21 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     let label = if picker.scope.file_name.is_some() {
         file.as_ptr()
     } else {
-        w!("Selected protected file")
+        localized_wide!("Selected protected file", "Archivo protegido seleccionado")
     };
     let footer = picker.list_height() + 53;
     let access = match picker.scope.mode {
-        Some(Mode::View) => w!("This session requests view access."),
+        Some(Mode::View) => localized_wide!("This session requests view access.", "Esta sesión solicita acceso de lectura."),
         Some(Mode::Edit) if picker.scope.resuming => {
-            w!("Resuming a draft requires an app with checkpoint support.")
+            localized_wide!("Resuming a draft requires an app with checkpoint support.", "Para continuar el borrador, elige una aplicación compatible con puntos de control.")
         }
-        Some(Mode::Edit) => w!("This session requests edit access."),
-        None => w!("Only approved apps can open protected files."),
+        Some(Mode::Edit) => localized_wide!("This session requests edit access.", "Esta sesión solicita permisos de edición."),
+        None => localized_wide!("Only approved apps can open protected files.", "Solo las aplicaciones autorizadas pueden abrir archivos protegidos."),
     };
     let mut controls = vec![
         (
             w!("STATIC"),
-            w!("Choose protected app"),
+            localized_wide!("Choose protected app", "Elegir aplicación"),
             0,
             HEADING,
             [12, 9, 358, 24],
@@ -258,9 +259,9 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
         (
             w!("STATIC"),
             if picker.entries.is_empty() {
-                w!("This page has no approved app for the requested access.")
+                localized_wide!("This page has no approved app for the requested access.", "En esta página no hay aplicaciones autorizadas para el acceso solicitado.")
             } else {
-                w!("Other apps are unavailable under vault policy.")
+                localized_wide!("Other apps are unavailable under vault policy.", "La política de la bóveda no permite usar otras aplicaciones.")
             },
             SS_CENTERIMAGE,
             POLICY_NOTE,
@@ -269,14 +270,14 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
         (w!("STATIC"), access, 0, 0, [12, footer + 28, 358, 14]),
         (
             w!("BUTTON"),
-            w!("Cancel"),
+            localized_wide!("Cancel", "Cancelar"),
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
             IDCANCEL,
             [12, footer + 45, 69, 18],
         ),
         (
             w!("BUTTON"),
-            w!("Continue"),
+            localized_wide!("Continue", "Continuar"),
             WS_TABSTOP | WS_DISABLED | BS_OWNERDRAW as u32,
             CONTINUE,
             [280, footer + 45, 90, 18],
@@ -285,7 +286,7 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     if picker.scope.can_return {
         controls.push((
             w!("BUTTON"),
-            w!("First page"),
+            localized_wide!("First page", "Primera página"),
             WS_TABSTOP,
             FIRST_PAGE,
             [89, footer + 45, 80, 18],
@@ -294,7 +295,7 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     if picker.more {
         controls.push((
             w!("BUTTON"),
-            w!("More apps…"),
+            localized_wide!("More apps…", "Más aplicaciones…"),
             WS_TABSTOP,
             NEXT_PAGE,
             [177, footer + 45, 94, 18],
@@ -305,7 +306,7 @@ fn build(window: HWND, picker: &Picker<'_>) -> bool {
     }
     // SAFETY: Win32 copies each terminated row label, and the controls own their fonts.
     unsafe {
-        SetWindowTextW(window, w!("Mexasafe · Local vault"));
+        SetWindowTextW(window, localized_wide!("Mexasafe · Local vault", "Mexasafe · Bóveda local"));
         for (id, font) in [
             (HEADING, appearance::font(true, false)),
             (FILE_NAME, appearance::font(false, true)),

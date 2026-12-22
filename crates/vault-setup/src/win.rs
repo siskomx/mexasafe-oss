@@ -20,15 +20,18 @@ use windows_sys::Win32::{
     },
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+        AdjustTokenPrivileges,
         Authorization::{
             ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
             ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
             SDDL_REVISION_1, SE_FILE_OBJECT,
         },
         DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetSecurityDescriptorControl,
-        GetTokenInformation, INHERIT_ONLY_ACE, LookupAccountNameW, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SID_NAME_USE, TOKEN_ELEVATION,
-        TOKEN_QUERY, TokenElevation,
+        GetTokenInformation, INHERIT_ONLY_ACE, LookupAccountNameW, LookupPrivilegeValueW,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID, SE_BACKUP_NAME, SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SECURITY_ATTRIBUTES,
+        SID_NAME_USE, SetKernelObjectSecurity, TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION,
+        TOKEN_PRIVILEGES, TOKEN_QUERY, TokenElevation,
         WinTrust::{
             WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
             WINTRUST_SIGNATURE_SETTINGS, WSS_VERIFY_SPECIFIC, WTD_CACHE_ONLY_URL_RETRIEVAL,
@@ -39,9 +42,13 @@ use windows_sys::Win32::{
         },
     },
     Storage::FileSystem::{
-        CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FlushFileBuffers,
-        GetDriveTypeW, MOVEFILE_DELAY_UNTIL_REBOOT, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        READ_CONTROL, WRITE_DAC, WriteFile,
+        BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FlushFileBuffers, GetDriveTypeW,
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, GetVolumeInformationW,
+        MOVEFILE_DELAY_UNTIL_REBOOT, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
+        READ_CONTROL, VOLUME_NAME_DOS, WRITE_DAC, WRITE_OWNER, WriteFile,
     },
     System::{
         Com::CoCreateGuid,
@@ -147,6 +154,15 @@ pub fn native_architecture() -> Result<&'static str> {
 
 pub fn program_files() -> Result<String> {
     known_folder(&FOLDERID_ProgramFiles, "Program Files")
+}
+
+/// Not the `ProgramData` variable: a user can change what an elevated program
+/// inherits, and setup deletes and protects folders here.
+pub fn program_data() -> Result<String> {
+    known_folder(
+        &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
+        "ProgramData",
+    )
 }
 
 /// The all-users Start menu Programs folder.
@@ -441,6 +457,144 @@ pub fn assert_path_sddl(path: &str, sddl: &str) -> Result<()> {
     Ok(())
 }
 
+/// Backup and restore rights for the current process while this value lives.
+/// An administrator holds them; without them the later open just fails.
+struct FilePrivileges(Option<(HANDLE, Box<[TOKEN_PRIVILEGES]>)>);
+
+impl FilePrivileges {
+    fn enable() -> Self {
+        let mut token: HANDLE = null_mut();
+        // SAFETY: the token is owned by the guard and every buffer is live.
+        unsafe {
+            if OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+                &mut token,
+            ) == 0
+            {
+                return Self(None);
+            }
+            let mut previous = Vec::new();
+            for name in [SE_BACKUP_NAME, SE_RESTORE_NAME] {
+                let mut wanted = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    ..Default::default()
+                };
+                wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                if LookupPrivilegeValueW(null(), name, &mut wanted.Privileges[0].Luid) == 0 {
+                    continue;
+                }
+                let mut before = TOKEN_PRIVILEGES::default();
+                let mut used = 0;
+                if AdjustTokenPrivileges(
+                    token,
+                    0,
+                    &wanted,
+                    size_of::<TOKEN_PRIVILEGES>() as u32,
+                    &mut before,
+                    &mut used,
+                ) != 0
+                {
+                    // Holds a count of 0 when nothing changed.
+                    previous.push(before);
+                }
+            }
+            Self(Some((token, previous.into_boxed_slice())))
+        }
+    }
+}
+
+impl Drop for FilePrivileges {
+    fn drop(&mut self) {
+        if let Some((token, previous)) = &self.0 {
+            // SAFETY: the guard owns the token and the saved states.
+            unsafe {
+                for state in previous {
+                    AdjustTokenPrivileges(*token, 0, state, 0, null_mut(), null_mut());
+                }
+                CloseHandle(*token);
+            }
+        }
+    }
+}
+
+/// Delete a folder whose contents only a service account may open. Links are
+/// removed, never followed.
+pub fn remove_tree(path: &str) -> Result<()> {
+    let _privileges = FilePrivileges::enable();
+    match std::fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(format!("Could not remove {path}: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Replace the owner and DACL of one existing file that this account cannot
+/// read. The path can come from a file any program could have written, so only
+/// a plain, single-link file of exactly `length` bytes at that literal path is
+/// accepted. The caller decides which volumes are eligible.
+pub fn take_over_file(path: &str, sddl: &str, length: u64) -> Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    let descriptor = Descriptor::parse(sddl)?;
+    let literal = format!(r"\\?\{path}");
+    let name = wide(&literal);
+    let _privileges = FilePrivileges::enable();
+    // SAFETY: name is terminated; the handle is owned by `file` right after.
+    let file = unsafe {
+        let handle = CreateFileW(
+            name.as_ptr(),
+            FILE_READ_ATTRIBUTES | WRITE_DAC | WRITE_OWNER,
+            FILE_SHARE_READ,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(last(&format!("Could not change permissions on {path}")));
+        }
+        std::fs::File::from_raw_handle(handle)
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let mut resolved = vec![0u16; 1024];
+    // SAFETY: the handle is live and both outputs are sized as passed.
+    let used = unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) == 0 {
+            return Err(last(&format!("Could not check {path}")));
+        }
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            resolved.as_mut_ptr(),
+            resolved.len() as u32,
+            VOLUME_NAME_DOS,
+        )
+    } as usize;
+    let size = u64::from(info.nFileSizeHigh) << 32 | u64::from(info.nFileSizeLow);
+    if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        || info.nNumberOfLinks != 1
+        || size != length
+        || !(1..resolved.len()).contains(&used)
+        || !String::from_utf16_lossy(&resolved[..used]).eq_ignore_ascii_case(&literal)
+    {
+        return Err(format!("{path} is not a Mexasafe recovery file."));
+    }
+    // SAFETY: the handle has WRITE_DAC and WRITE_OWNER; the descriptor is live.
+    if unsafe {
+        SetKernelObjectSecurity(
+            file.as_raw_handle(),
+            OWNER_SECURITY_INFORMATION
+                | DACL_SECURITY_INFORMATION
+                | PROTECTED_DACL_SECURITY_INFORMATION,
+            descriptor.0,
+        )
+    } == 0
+    {
+        return Err(last(&format!("Could not change permissions on {path}")));
+    }
+    Ok(())
+}
+
 pub struct AllowEntry {
     pub sid: String,
     pub mask: u32,
@@ -530,6 +684,44 @@ pub fn path_owner_and_allows(path: &str) -> Result<(String, Vec<AllowEntry>, boo
         LocalFree(descriptor.cast());
         result
     }
+}
+
+/// Whether the DACL lets `sid` read a file directly or as any signed-in user.
+/// Rights that come only from another group are not counted.
+pub fn account_can_read(path: &str, sid: &str) -> Result<bool> {
+    let (_, entries, _) = path_owner_and_allows(path)?;
+    Ok(entries.iter().any(|entry| {
+        !entry.inherit_only
+            && entry.mask & FILE_GENERIC_READ == FILE_GENERIC_READ
+            && (entry.sid == sid
+                || ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"].contains(&entry.sid.as_str()))
+    }))
+}
+
+/// Whether the drive of a local path stores file permissions. FAT32 and exFAT,
+/// the usual formats of USB drives, do not.
+pub fn drive_keeps_permissions(path: &str) -> Result<bool> {
+    const FILE_PERSISTENT_ACLS: u32 = 0x8;
+    let root = path.get(..2).ok_or("A path has no drive.")?;
+    let name = wide(format!("{root}\\"));
+    let mut flags = 0;
+    // SAFETY: name is terminated and flags is the only requested output.
+    if unsafe {
+        GetVolumeInformationW(
+            name.as_ptr(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    } == 0
+    {
+        return Err(last(&format!("Could not check drive {root}")));
+    }
+    Ok(flags & FILE_PERSISTENT_ACLS != 0)
 }
 
 /// Create a new directory with an explicit owner and DACL and verify both.
@@ -1432,7 +1624,8 @@ pub fn delete_local_user(name: &str) -> Result<()> {
     let user = wide(name);
     // SAFETY: user is terminated.
     match unsafe { NetUserDel(null(), user.as_ptr()) } {
-        0 => Ok(()),
+        // 2221: the account does not exist.
+        0 | 2221 => Ok(()),
         code => Err(status(
             code,
             "Could not remove the Mexasafe service account",
@@ -1560,7 +1753,7 @@ pub fn create_shortcut(link: &str, target: &str, description: &str) -> Result<()
 
 /// Run a tool from System32 and return its exit code.
 pub fn system_tool(tool: &str, args: &[&str]) -> Result<i32> {
-    let system = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set.".to_owned())?;
+    let system = system_windows_directory()?;
     let path = format!("{system}\\System32\\{tool}");
     let output = std::process::Command::new(&path)
         .args(args)
@@ -1700,6 +1893,88 @@ pub fn remove_machine_root(der: &[u8]) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    /// The other PC's owner: no account on this PC has this SID.
+    const FOREIGN: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+
+    fn key_file(name: &str, sddl: &str) -> (std::path::PathBuf, String) {
+        let directory =
+            std::env::temp_dir().join(format!("mexasafe-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let directory = std::fs::canonicalize(&directory).unwrap();
+        let directory =
+            std::path::PathBuf::from(directory.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+        let path = directory.join("unlock.key").to_str().unwrap().to_owned();
+        super::write_new_file(&path, &[7; 32], Some(sddl)).unwrap();
+        (directory, path)
+    }
+
+    #[test]
+    fn takes_over_only_the_exact_recovery_file() {
+        let owner = super::current_user().unwrap().sid;
+        // This account may change permissions here but cannot read the key, so
+        // the checks run without administrator rights.
+        let locked =
+            format!("O:{owner}D:P(A;;0x001e0000;;;{owner})(A;;FA;;;{FOREIGN})(A;;FA;;;SY)");
+        let private = format!("O:{owner}D:P(A;;FA;;;{owner})(A;;FA;;;SY)");
+        let (directory, path) = key_file("take-over", &locked);
+        assert_eq!(
+            std::fs::read(&path).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        // Wrong size, or a path that only leads to the file.
+        let refused = |path: &str, length| {
+            let error = super::take_over_file(path, &private, length).unwrap_err();
+            assert!(error.contains("is not a Mexasafe recovery file"), "{error}");
+        };
+        refused(&path, 80);
+        let detour = format!(r"{}\.\unlock.key", directory.display());
+        assert!(super::take_over_file(&detour, &private, 32).is_err());
+        refused(directory.to_str().unwrap(), 0);
+        // A link in the path must not lead setup to a file elsewhere.
+        let link = std::env::temp_dir().join(format!("mexasafe-junction-{}", std::process::id()));
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&directory)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        refused(link.join("unlock.key").to_str().unwrap(), 32);
+        std::fs::remove_dir(&link).unwrap();
+        assert!(std::fs::read(&path).is_err());
+
+        super::take_over_file(&path, &private, 32).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [7; 32]);
+        super::assert_path_sddl(&path, &private).unwrap();
+
+        std::fs::hard_link(&path, directory.join("second.key")).unwrap();
+        refused(&path, 32);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires an administrator prompt"]
+    fn administrator_takes_over_a_key_from_another_pc() {
+        assert!(super::is_elevated());
+        let owner = super::current_user().unwrap().sid;
+        let private = format!("O:{owner}D:P(A;;FA;;;{owner})(A;;FA;;;SY)");
+        let (directory, path) = key_file("foreign", &private);
+        // Exactly what setup wrote on the old PC, with that PC's user.
+        super::take_over_file(
+            &path,
+            &format!("O:{FOREIGN}D:P(A;;FA;;;{FOREIGN})(A;;FA;;;SY)"),
+            32,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        super::take_over_file(&path, &private, 32).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [7; 32]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn create_shortcut_writes_a_link_file() {
         let directory = std::env::temp_dir().join(format!("mexasafe-link-{}", std::process::id()));

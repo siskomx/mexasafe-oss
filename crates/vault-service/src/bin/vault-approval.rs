@@ -281,13 +281,18 @@ fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_
                 access_duration(scope.verify_for_ms),
             );
         }
+        Action::CopyCollection { current, retained, .. } => {
+            return format!("Folder  {}\nUser  {}\n\nCopy checkpoint {retained} into a new protected subfolder named Recovered {retained}. Current revision  {current}. Existing files stay in place. Approval expires in {}.",
+                scope.application_label, scope.user_label, access_duration(scope.verify_for_ms));
+        }
         Action::RestoreCollection {
             collection,
             current,
             retained,
         } => {
             return format!(
-                "User  {}\nVault ID  {:032x}\nCollection ID  {:032x}\n\nCurrent revision  {current}\nRestore from revision  {retained}\n\nThis publishes a new revision for the entire collection. Later revisions remain available in history. Approval expires in {}.",
+                "Folder  {}\nUser  {}\nVault ID  {:032x}\nCollection ID  {:032x}\n\nCurrent revision  {current}\nRestore from revision  {retained}\n\nThis restores the entire folder. Later revisions remain available in history. Approval expires in {}.",
+                scope.application_label,
                 scope.user_label,
                 u128::from_be_bytes(scope.vault.0),
                 u128::from_be_bytes(collection),
@@ -1023,6 +1028,11 @@ mod native {
                 "Mexasafe collection save",
                 "Approve these protected collection changes?",
                 "Verify and save",
+            ),
+            Action::CopyCollection { .. } => (
+                "Mexasafe protected folder history",
+                "Recover as a separate protected copy?",
+                "Verify and copy",
             ),
             Action::RestoreCollection { .. } => (
                 "Mexasafe collection history",

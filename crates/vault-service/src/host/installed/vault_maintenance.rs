@@ -38,7 +38,8 @@ use crate::{
     ipc::windows::service_user_sid,
     managed_audit,
     windows_security::{
-        PinnedServiceDirectory, create_service_directory, mark_for_deletion,
+        PinnedServiceDirectory, caller_available_disk_bytes, create_service_directory,
+        mark_for_deletion,
         open_service_directory, pin_service_directory,
     },
 };
@@ -184,7 +185,7 @@ pub(in crate::host) fn backup_vault_for_operator(
     let owner = service_user_sid().map_err(|_| untrusted())?;
     let _pin = pin_service_directory(&paths.ledger, &owner)?;
     let ledger = windows_key::open(&paths.ledger, vault).map_err(|_| untrusted())?;
-    for (&(vault_id, id), _) in &policy.protected_folder_mounts {
+    for &(vault_id, id) in policy.protected_folder_mounts.keys() {
         if vault_id == vault {
             let folder = paths.first_imports.get(&id).ok_or_else(untrusted)?;
             if ledger.protected_release(folder.collection).map_err(|_| untrusted())?.is_some() {
@@ -230,7 +231,7 @@ pub(in crate::host) fn backup_vault(vault: VaultId) -> io::Result<[u8; 16]> {
             .map(UnlockedPackage::recipient_key)
     };
     if let Some(run) = publication.resume(custodian.recipient_key(), recovery_key)? {
-        publication.prune(BACKUP_RUNS_KEPT)?;
+        publication.prune(BACKUP_RUNS_KEPT, run)?;
         return Ok(run);
     }
     let mut nonce = [0; 16];
@@ -291,7 +292,7 @@ pub(in crate::host) fn backup_vault(vault: VaultId) -> io::Result<[u8; 16]> {
     let run = publication
         .resume(custodian.recipient_key(), recovery_key)?
         .ok_or_else(|| io::Error::other("pending backup publication disappeared"))?;
-    publication.prune(BACKUP_RUNS_KEPT)?;
+    publication.prune(BACKUP_RUNS_KEPT, run)?;
     Ok(run)
 }
 
@@ -306,7 +307,7 @@ fn backup_sealed(
 ) -> io::Result<[u8; 16]> {
     let verify = |source: &Path, checkpoint| ledger.verify_sealed_backup(source, seal, checkpoint);
     if let Some(run) = publication.resume_with(verify)? {
-        publication.prune(BACKUP_RUNS_KEPT)?;
+        publication.prune(BACKUP_RUNS_KEPT, run)?;
         return Ok(run);
     }
     let scopes = ledger
@@ -328,7 +329,17 @@ fn backup_sealed(
         sources.push((directory, Store::open(path, scope).map_err(store_error)?));
     }
     let stores: Vec<_> = sources.iter().map(|(_, store)| store).collect();
+    publication.discard_abandoned()?;
+    // A copy that fills the drive would also stop saves in open folders.
+    let mut needed = 256 * 1024 * 1024;
+    for (_, store) in &sources {
+        needed += fs::metadata(store.database_path().ok_or_else(untrusted)?)?.len();
+    }
     let stage_path = publication.stage_path(nonce)?;
+    let root = stage_path.parent().ok_or_else(untrusted)?;
+    if caller_available_disk_bytes(root)? < needed {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
     let stage = create_service_directory(&stage_path, owner)?;
     let checkpoint = ledger
         .backup_vault_sealed(&stage_path.join("payload"), seal, &stores)
@@ -342,7 +353,7 @@ fn backup_sealed(
     let run = publication
         .resume_with(verify)?
         .ok_or_else(|| io::Error::other("pending backup publication disappeared"))?;
-    publication.prune(BACKUP_RUNS_KEPT)?;
+    publication.prune(BACKUP_RUNS_KEPT, run)?;
     Ok(run)
 }
 
@@ -699,7 +710,7 @@ mod tests {
             assert!(publication.require_new_outputs(nonce).is_err());
             runs.push(nonce);
         }
-        publication.prune(2).unwrap();
+        publication.prune(2, runs[2]).unwrap();
         let (oldest, oldest_receipt) = publication.outputs(runs[0]);
         assert!(!oldest.exists() && !oldest_receipt.exists());
         for &kept in &runs[1..] {
@@ -710,7 +721,14 @@ mod tests {
         // ADR 0817: a run that reads no recovery material, checked at restore
         // with the custodian key.
         let seal = custodian.backup_seal_key().unwrap();
+        // A copy that an interruption left without a pending record goes first.
+        let abandoned = publication.stage_path([9; 16]).unwrap();
+        drop(create_service_directory(&abandoned, &owner).unwrap());
         let run = backup_sealed(&ledger, &publication, &BTreeMap::new(), &seal, &owner).unwrap();
+        assert!(!abandoned.exists());
+        // The run just made survives even as the only one kept.
+        publication.prune(1, run).unwrap();
+        assert!(!publication.outputs(runs[2]).0.exists());
         let (archive, receipt) = publication.outputs(run);
         let text = fs::read_to_string(&receipt).unwrap();
         let checkpoint = vault_backup::Checkpoint(std::array::from_fn(|index| {

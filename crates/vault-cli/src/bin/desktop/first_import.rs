@@ -1,14 +1,17 @@
 //! Scope review and inputs for policy-configured first-file import.
 
+use crate::window::home::tr;
 use vault_protocol::{VaultId, broker::import::State};
-use windows_sys::{Win32::Foundation::HWND, core::w};
+use windows_sys::Win32::Foundation::HWND;
 
 use super::dialogs::{
     OfflineFiles, enter_import_source, finish_collection_setup, select_import_source,
     select_offline, task_button, task_dialog,
 };
 
-const TITLE: *const u16 = w!("Mexasafe · File import");
+fn title() -> *const u16 {
+    localized_wide!("Mexasafe · File import", "Mexasafe · Importar archivo")
+}
 const IMPORT: i32 = 1340;
 const CHECK: i32 = 1341;
 const BROWSE_SOURCE: i32 = 1342;
@@ -98,43 +101,43 @@ pub(super) fn show_dedicated_result(
 ) -> Result<DedicatedAction, &'static str> {
     let (heading, content, buttons) = match state {
         State::NoSetupRecord => (
-            w!("Create the Mexasafe folder"),
-            "Create an empty protected folder in File Explorer. Use the matching offline recovery package and unlock key to set it up.",
+            localized_wide!("Create the Mexasafe folder", "Crear la carpeta de Mexasafe"),
+            crate::window::home::tr("Create an empty protected folder in File Explorer. Use the matching offline recovery package and unlock key to set it up.", "Crea una carpeta protegida vacía en el Explorador. Usa el paquete de recuperación sin conexión y la clave correspondiente."),
             vec![
-                task_button(CHOOSE_PACKAGE, w!("Choose recovery package")),
-                task_button(LEGACY_IMPORT, w!("Import the assigned first file instead")),
+                task_button(CHOOSE_PACKAGE, localized_wide!("Choose recovery package", "Elegir paquete de recuperación")),
+                task_button(LEGACY_IMPORT, localized_wide!("Import the assigned first file instead", "Importar el primer archivo asignado")),
             ],
         ),
         State::RetryRequired => (
-            w!("Resume Mexasafe folder setup"),
-            "Choose the same offline recovery package and unlock key to finish setup.",
-            vec![task_button(CHOOSE_PACKAGE, w!("Choose recovery package"))],
+            localized_wide!("Resume Mexasafe folder setup", "Reanudar la configuración de la carpeta"),
+            crate::window::home::tr("Choose the same offline recovery package and unlock key to finish setup.", "Elige el mismo paquete de recuperación y su clave para terminar."),
+            vec![task_button(CHOOSE_PACKAGE, localized_wide!("Choose recovery package", "Elegir paquete de recuperación"))],
         ),
         State::Committed(_) => (
-            w!("Mexasafe folder is ready"),
-            "Open Mexasafe in File Explorer. Unlock the folder to add files.",
-            vec![task_button(OPEN_EXPLORER, w!("Open in File Explorer"))],
+            localized_wide!("Mexasafe folder is ready", "La carpeta de Mexasafe está lista"),
+            crate::window::home::tr("Open Mexasafe in File Explorer. Unlock the folder to add files.", "Abre Mexasafe en el Explorador y desbloquea la carpeta para agregar archivos."),
+            vec![task_button(OPEN_EXPLORER, localized_wide!("Open in File Explorer", "Abrir en el Explorador"))],
         ),
         State::RecoveryMaterialRejected => (
-            w!("Recovery package could not be verified"),
-            "Choose the matching offline recovery package and its separate unlock key.",
-            vec![task_button(CHOOSE_PACKAGE, w!("Choose another package"))],
+            localized_wide!("Recovery package could not be verified", "No se pudo verificar el paquete de recuperación"),
+            crate::window::home::tr("Choose the matching offline recovery package and its separate unlock key.", "Elige el paquete de recuperación correspondiente y la clave por separado."),
+            vec![task_button(CHOOSE_PACKAGE, localized_wide!("Choose another package", "Elegir otro paquete"))],
         ),
         State::FolderCapacityBlocked(reason) => (
-            w!("Mexasafe folder setup needs storage"),
+            localized_wide!("Mexasafe folder setup needs storage", "Falta espacio para configurar la carpeta"),
             vault_cli::setup_requests::folder_capacity_message(reason),
-            vec![task_button(CHECK, w!("Check setup status"))],
+            vec![task_button(CHECK, localized_wide!("Check setup status", "Consultar configuración"))],
         ),
-        State::Declined => (w!("Mexasafe folder setup was declined"), "", Vec::new()),
+        State::Declined => (localized_wide!("Mexasafe folder setup was declined", "Se rechazó la configuración de la carpeta"), "", Vec::new()),
         _ => (
-            w!("Mexasafe folder setup is unconfirmed"),
-            "Check the setup status before retrying.",
-            vec![task_button(CHECK, w!("Check setup status"))],
+            localized_wide!("Mexasafe folder setup is unconfirmed", "Configuración de carpeta sin confirmar"),
+            crate::window::home::tr("Check the setup status before retrying.", "Consulta el estado de la configuración antes de reintentar."),
+            vec![task_button(CHECK, localized_wide!("Check setup status", "Consultar configuración"))],
         ),
     };
     let choice = task_dialog(
         window,
-        w!("Mexasafe · Folder setup"),
+        localized_wide!("Mexasafe · Folder setup", "Mexasafe · Configurar carpeta"),
         heading,
         content,
         &buttons,
@@ -152,12 +155,12 @@ pub(super) fn show_dedicated_result(
 pub(super) fn prepare(window: HWND, scope: Scope) -> Result<Option<Inputs>, &'static str> {
     let selected = task_dialog(
         window,
-        TITLE,
-        w!("Import an existing file"),
-        "Select the original file approved for this folder. The original stays outside vault protection.",
+        title(),
+        localized_wide!("Import an existing file", "Importar un archivo existente"),
+        tr("Select the original file approved for this folder. The original stays outside vault protection.", "Elige el archivo original autorizado para esta carpeta. El original queda fuera de la protección de la bóveda."),
         &[
-            task_button(BROWSE_SOURCE, w!("Browse files")),
-            task_button(ENTER_SOURCE, w!("Enter file path")),
+            task_button(BROWSE_SOURCE, localized_wide!("Browse files", "Buscar archivos")),
+            task_button(ENTER_SOURCE, localized_wide!("Enter file path", "Escribir ruta")),
         ],
         false,
     )?;
@@ -169,17 +172,18 @@ pub(super) fn prepare(window: HWND, scope: Scope) -> Result<Option<Inputs>, &'st
     let Some(source) = source else {
         return Ok(None);
     };
-    let content = format!(
+    let content = localized_format!(
         "Source file\n{source}\n\nVault {:032x}\nCollection {:032x}\n\nThe encrypted import leaves the original file in place.",
+        "Archivo de origen\n{source}\n\nBóveda {:032x}\nColección {:032x}\n\nLa importación cifrada deja el archivo original en su lugar.",
         u128::from_be_bytes(scope.vault.0),
         u128::from_be_bytes(scope.collection)
     );
     let result = task_dialog(
         window,
-        TITLE,
-        w!("Review file import"),
+        title(),
+        localized_wide!("Review file import", "Revisar importación"),
         &content,
-        &[task_button(IMPORT, w!("Choose recovery package"))],
+        &[task_button(IMPORT, localized_wide!("Choose recovery package", "Elegir paquete de recuperación"))],
         false,
     )?;
     if result != IMPORT {
@@ -204,37 +208,37 @@ pub(super) fn show_result(window: HWND, state: State) -> Result<Action, &'static
     }
     let (heading, content, button) = match state {
         State::NoSetupRecord => (
-            w!("Import the folder's first file"),
-            "Select the original file configured for this folder. The service checks it against the approved import policy.",
-            Some(task_button(IMPORT, w!("Select source file"))),
+            localized_wide!("Import the folder's first file", "Importar el primer archivo de la carpeta"),
+            tr("Select the original file configured for this folder. The service checks it against the approved import policy.", "Elige el archivo original configurado para esta carpeta. El servicio comprobará si la política autoriza su importación."),
+            Some(task_button(IMPORT, localized_wide!("Select source file", "Seleccionar original"))),
         ),
         State::RetryRequired => (
-            w!("Import needs to resume"),
-            "The service found an incomplete import. Use the same source file and offline material.",
-            Some(task_button(IMPORT, w!("Resume import"))),
+            localized_wide!("Import needs to resume", "Importación incompleta"),
+            tr("The service found an incomplete import. Use the same source file and offline material.", "Se encontró una importación incompleta. Usa el mismo archivo de origen y los mismos materiales de recuperación."),
+            Some(task_button(IMPORT, localized_wide!("Resume import", "Reanudar importación"))),
         ),
         State::Declined => (
-            w!("File import declined"),
-            "The original file remains in place.",
+            localized_wide!("File import declined", "Importación rechazada"),
+            tr("The original file remains in place.", "El archivo original sigue en su lugar."),
             None,
         ),
         State::RecoveryMaterialRejected => (
-            w!("Recovery package could not be verified"),
-            "Choose the matching offline package and its separate unlock key. This attempt stopped before file import.",
-            Some(task_button(CHOOSE_PACKAGE, w!("Choose another package"))),
+            localized_wide!("Recovery package could not be verified", "No se pudo verificar el paquete de recuperación"),
+            tr("Choose the matching offline package and its separate unlock key. This attempt stopped before file import.", "Elige el paquete correspondiente y la clave de desbloqueo guardada por separado. El proceso se detuvo antes de importar el archivo."),
+            Some(task_button(CHOOSE_PACKAGE, localized_wide!("Choose another package", "Elegir otro paquete"))),
         ),
         State::Failed => (
-            w!("File import failed"),
-            "The original file remains in place. Check the folder status before retrying.",
-            Some(task_button(CHECK, w!("Check status"))),
+            localized_wide!("File import failed", "Error de importación"),
+            tr("The original file remains in place. Check the folder status before retrying.", "El original sigue en su lugar. Revisa el estado de la carpeta antes de reintentar."),
+            Some(task_button(CHECK, localized_wide!("Check status", "Consultar estado"))),
         ),
         _ => (
-            w!("File import result unconfirmed"),
-            "Check the folder status before retrying.",
-            Some(task_button(CHECK, w!("Check status"))),
+            localized_wide!("File import result unconfirmed", "Importación sin confirmar"),
+            tr("Check the folder status before retrying.", "Revisa el estado de la carpeta antes de reintentar."),
+            Some(task_button(CHECK, localized_wide!("Check status", "Consultar estado"))),
         ),
     };
-    let chosen = task_dialog(window, TITLE, heading, content, button.as_slice(), true)?;
+    let chosen = task_dialog(window, title(), heading, content, button.as_slice(), true)?;
     Ok(match chosen {
         IMPORT => Action::Import,
         CHECK => Action::Check,

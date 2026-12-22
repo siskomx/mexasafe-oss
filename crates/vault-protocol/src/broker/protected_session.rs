@@ -17,6 +17,10 @@ pub enum State {
     Unlocked {
         collection: [u8; 16],
     },
+    BulkChange { collection: [u8; 16] },
+    LowCapacity { collection: [u8; 16] },
+    /// An app closed a file whose changes the vault could not seal yet.
+    Unsaved { collection: [u8; 16] },
     Locking,
 }
 
@@ -50,6 +54,18 @@ pub fn encode_reply(id: RequestId, state: Result<State, Refusal>) -> [u8; REPLY_
                     3
                 }
                 State::Locking => 4,
+                State::LowCapacity { collection } => {
+                    body[33..49].copy_from_slice(&collection);
+                    6
+                }
+                State::Unsaved { collection } => {
+                    body[33..49].copy_from_slice(&collection);
+                    7
+                }
+                State::BulkChange { collection } => {
+                    body[33..49].copy_from_slice(&collection);
+                    5
+                }
             };
             STATE
         }
@@ -74,12 +90,20 @@ pub fn decode_reply(
         (STATE, 1) if body[1..] == [0; 48] => Ok(Ok(State::Locked)),
         (STATE, 2) if body[1..] == [0; 48] => Ok(Ok(State::Unlocking)),
         (STATE, 4) if body[1..] == [0; 48] => Ok(Ok(State::Locking)),
-        (STATE, 3) if body[1..33] == [0; 32] => {
+        (STATE, 3 | 5 | 6 | 7) if body[1..33] == [0; 32] => {
             let collection = body[33..49].try_into().map_err(|_| InvalidLength)?;
             if collection == [0; 16] {
                 return Err(InvalidLength);
             }
-            Ok(Ok(State::Unlocked { collection }))
+            Ok(Ok(if body[0] == 7 {
+                State::Unsaved { collection }
+            } else if body[0] == 6 {
+                State::LowCapacity { collection }
+            } else if body[0] == 5 {
+                State::BulkChange { collection }
+            } else {
+                State::Unlocked { collection }
+            }))
         }
         (DENIED, 0) if body[1..] == [0; 48] => Ok(Err(Refusal::Denied)),
         (UNAVAILABLE, 0) if body[1..] == [0; 48] => Ok(Err(Refusal::Unavailable)),
@@ -115,6 +139,9 @@ mod tests {
             State::Locked,
             State::Unlocking,
             State::Unlocked {
+                collection: [9; 16],
+            },
+            State::Unsaved {
                 collection: [9; 16],
             },
             State::Locking,

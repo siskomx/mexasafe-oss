@@ -261,8 +261,31 @@ impl<'a> Publication<'a> {
         ))
     }
 
-    /// Delete the oldest published runs under a rotating root, keeping `keep`.
-    pub(super) fn prune(&self, keep: usize) -> io::Result<()> {
+    /// Remove copies that an interruption left without a pending record. Call
+    /// only when `resume` found nothing: no run can use them any more.
+    pub(super) fn discard_abandoned(&self) -> io::Result<()> {
+        const STAGE_PREFIX: &str = "backup-stage-";
+        if !self.policy.rotating {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&self.policy.destination)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir()
+                && !kind.is_symlink()
+                && entry.file_name().to_str().is_some_and(|name| {
+                    name.len() == STAGE_PREFIX.len() + 32 && name.starts_with(STAGE_PREFIX)
+                })
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete the oldest published runs under a rotating root, keeping `keep`
+    /// with `run`, which a wrong clock could otherwise make the oldest.
+    pub(super) fn prune(&self, keep: usize, run: [u8; 16]) -> io::Result<()> {
         if !self.policy.rotating {
             return Ok(());
         }
@@ -277,12 +300,13 @@ impl<'a> Publication<'a> {
                 && !kind.is_symlink()
                 && name.len() == ARCHIVE_PREFIX.len() + 32
                 && name.starts_with(ARCHIVE_PREFIX)
+                && name != archive_name(run)
             {
                 runs.push((entry.metadata()?.created()?, name));
             }
         }
         runs.sort();
-        let excess = runs.len().saturating_sub(keep);
+        let excess = (runs.len() + 1).saturating_sub(keep);
         for (_, name) in runs.into_iter().take(excess) {
             match fs::remove_file(self.policy.destination.join(format!("{name}.sha256"))) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

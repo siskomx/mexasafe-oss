@@ -104,7 +104,7 @@ pub(super) fn hosting_status(state: OpenState) -> &'static str {
         | OpenState::ApprovalCanceled
         | OpenState::ApprovalExpired
         | OpenState::HandoffSourceUnavailable => "Hosting is inactive in this sign-in.",
-        OpenState::KeyMonitoringNeeded => super::enrollment::ASSOCIATION_NEEDED,
+        OpenState::KeyMonitoringNeeded => super::enrollment::association_needed(),
         OpenState::CheckpointUnavailable => "The protected checkpoint is unavailable.",
         state @ (OpenState::KeyRemoved | OpenState::KeyRemovedWithUnsavedChanges) => {
             super::enrollment::key_removed_message(state)

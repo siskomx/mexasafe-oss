@@ -528,7 +528,7 @@ fn exhausting_one_budget_preserves_reserved_metadata_and_retained_data() {
     let limits = QuotaLimits {
         object_bytes: 37,
         manifest_bytes: 512,
-        commit_bytes: 112,
+        commit_bytes: vault_core::storage::sqlite::ROOT_COMMIT_BYTES,
     };
     let mut store = Store::create_with_limits(&path, SCOPE, limits).unwrap();
     let object = ResourceId([7; 16]);
@@ -686,19 +686,29 @@ fn quota_charges_roll_back_and_v1_migration_accounts_for_retained_history() {
         .unwrap();
     let commit = store.prepare(&key, None, root(1)).unwrap();
     let head = store.publish(commit).unwrap();
-    let before = store.quota_usage().unwrap();
+    let mut before = store.quota_usage().unwrap();
+    assert!(store.checkpoint_time(&key, head).unwrap().is_some());
+    let raw = Connection::open(&path).unwrap();
+    raw.execute("UPDATE commits SET sealed_time=zeroblob(48)", []).unwrap();
+    assert!(matches!(store.checkpoint_time(&key, head), Err(Error::InvalidRecord)));
+    drop(raw);
     drop(store);
 
-    for prior_schema in [5, 6, 7] {
+    // Rebuild the two-column commit table and the original quota charge.
+    before.commits.used = 112;
+    for prior_schema in [8, 5, 6, 7] {
         let prior = Connection::open(&path).unwrap();
-        prior
-            .execute("DROP TABLE workspace_checkpoints", [])
-            .unwrap();
+        prior.execute_batch("ALTER TABLE commits DROP COLUMN sealed_time;
+            UPDATE quota SET used=112 WHERE kind=3;").unwrap();
+        if prior_schema != 8 {
+            prior.execute("DROP TABLE workspace_checkpoints", []).unwrap();
+        }
         prior
             .pragma_update(None, "user_version", prior_schema)
             .unwrap();
         drop(prior);
         let migrated = Store::open(&path, SCOPE).unwrap();
+        assert_eq!(migrated.checkpoint_time(&key, head).unwrap(), None);
         let entries = migrated.read_directory(&key, head.root).unwrap();
         assert!(matches!(
             entries[0].target,
@@ -716,7 +726,8 @@ fn quota_charges_roll_back_and_v1_migration_accounts_for_retained_history() {
     let legacy = Connection::open(&path).unwrap();
     legacy
         .execute_batch(
-            "DROP TABLE quota; DROP TABLE edit_checkpoints; DROP TABLE workspace_checkpoints;
+            "ALTER TABLE commits DROP COLUMN sealed_time;
+             DROP TABLE quota; DROP TABLE edit_checkpoints; DROP TABLE workspace_checkpoints;
              DROP TABLE history_retention; DROP TABLE history_rule; PRAGMA user_version=1;",
         )
         .unwrap();
@@ -728,7 +739,7 @@ fn quota_charges_roll_back_and_v1_migration_accounts_for_retained_history() {
     let schema: i64 = legacy
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(schema, 8);
+    assert_eq!(schema, 10);
     let entries = migrated.read_directory(&key, head.root).unwrap();
     assert!(matches!(
         entries[0].target,

@@ -147,14 +147,31 @@ fn offline_recovery(args: &[std::ffi::OsString]) -> ExitCode {
             }
         };
     }
-    if let [command, check, copy, checkpoint] = args
+    if let [command, check, copy, checkpoint, expected @ ..] = args
+        && expected.len() <= 1
         && command == "check-backup-copy"
     {
-        return match check_backup_copy(check.as_ref(), copy.as_ref(), checkpoint) {
+        let checked =
+            check_backup_copy(check.as_ref(), copy.as_ref(), checkpoint, expected.first(), None);
+        return match checked {
             Ok(()) => {
                 println!("The backup copy restores completely.");
                 ExitCode::SUCCESS
             }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // Setup reads this list to rebuild every folder (ADR 0823).
+    if let [command, check, copy, checkpoint, scratch] = args
+        && command == "list-backup-folders"
+    {
+        let scratch = Some(scratch.as_ref());
+        let listed = check_backup_copy(check.as_ref(), copy.as_ref(), checkpoint, None, scratch);
+        return match listed {
+            Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");
                 ExitCode::FAILURE
@@ -262,7 +279,8 @@ fn offline_recovery(args: &[std::ffi::OsString]) -> ExitCode {
         eprintln!(
             "       vault-service pull-vault-backup <vault-id> <manifest-sha256> <source> <destination>"
         );
-        eprintln!("       vault-service check-backup-copy <check-file> <copy> <manifest-sha256>");
+        eprintln!("       vault-service check-backup-copy <check-file> <copy> <manifest-sha256> [vault-id]");
+        eprintln!("       vault-service list-backup-folders <check-file> <copy> <manifest-sha256> <new-directory>");
         ExitCode::FAILURE
     };
     if let [command, path] = args
@@ -381,18 +399,23 @@ fn recovery_error(error: &vault_service::auth::recovery_media::Error) -> &'stati
 /// Restore a user's backup copy into a temporary folder with the recovery
 /// drive, then delete it (ADR 0817). Runs as the signed-in user, who owns the
 /// copy and the recovery files; nothing is installed or activated.
+///
+/// With `list_in`, only list the folders. Setup runs that as an administrator,
+/// so it names a new path that the user's other programs cannot change.
 fn check_backup_copy(
     check: &std::path::Path,
     copy: &std::path::Path,
     checkpoint: &std::ffi::OsStr,
+    expected: Option<&std::ffi::OsString>,
+    list_in: Option<&std::path::Path>,
 ) -> Result<(), &'static str> {
     use vault_core::{
         policy::PrincipalId,
         storage::envelope::{RecipientIdentity, RecipientKind},
     };
-    use vault_protocol::VaultId;
+    use vault_protocol::{VaultId, broker::recovery::locate_file};
     use vault_service::auth::{
-        ledger::vault_backup::{Checkpoint, RestoreReview, stage_restore},
+        ledger::vault_backup::{Checkpoint, RestoreReview, backup_folders, stage_restore},
         recovery_media,
     };
 
@@ -410,6 +433,9 @@ fn check_backup_copy(
         .and_then(|id| parse_id(id.as_ref()))
         .map(VaultId)
         .ok_or(UNREADABLE)?;
+    if expected.is_some_and(|id| parse_id(id) != Some(vault.0)) {
+        return Err("The recovery drive does not match the selected vault.");
+    }
     let mut open = |name: &str| {
         let line = lines.next().ok_or(UNREADABLE)?;
         let [label, principal, record, generation, package, unlock] =
@@ -428,11 +454,35 @@ fn check_backup_copy(
             record_id: id(record)?,
             key_id: id(generation)?,
         };
-        recovery_media::open_offline_package(package, unlock, recipient)
+        let exists = |path: &str| std::path::Path::new(path).is_file();
+        let package = locate_file(package, None, exists)?;
+        let unlock = locate_file(unlock, check.to_str(), exists)?;
+        recovery_media::open_offline_package(&package, &unlock, recipient)
             .map_err(|_| "Plug in your recovery drive. Its keys could not be opened.")
     };
     let custodian = open("custodian")?;
     let recovery = open("recovery")?;
+    if let Some(staging) = list_in {
+        let folders = backup_folders(
+            copy,
+            staging,
+            vault,
+            custodian.recipient_key(),
+            Checkpoint(checkpoint),
+        );
+        let hex = |id: &[u8; 16]| id.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        for folder in folders.map_err(|_| "The folders in the backup copy could not be read.")? {
+            println!(
+                "{}\t{}\t{}\t{}\t{}",
+                hex(&folder.collection),
+                hex(&folder.key_id),
+                hex(&folder.anchor),
+                if folder.mounted { "mounted" } else { "stopped" },
+                folder.path,
+            );
+        }
+        return Ok(());
+    }
     let staging =
         std::env::temp_dir().join(format!("mexasafe-backup-check-{}", std::process::id()));
     let result = stage_restore(

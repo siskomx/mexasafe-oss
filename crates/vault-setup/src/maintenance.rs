@@ -13,6 +13,10 @@ use crate::{
 
 const FILE_SHARE_READ: u32 = 1;
 
+/// Work on vault contents takes as long as the vault is large. Giving up
+/// early would only leave the service still working.
+pub const NO_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 fn scope_id(text: &str) -> Result<String> {
     let valid = text.len() == 32
         && text.bytes().all(|b| b.is_ascii_hexdigit())

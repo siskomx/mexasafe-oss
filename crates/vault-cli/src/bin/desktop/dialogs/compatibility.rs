@@ -76,8 +76,11 @@ fn compatibility_details(reported: u32, build: Option<WindowsBuild>) -> String {
             base,
             revision: None,
         }) => base.to_string(),
-        None => "Unavailable".to_owned(),
+        None => crate::window::home::tr("Unavailable", "No disponible").to_owned(),
     };
+    if crate::window::home::spanish() {
+        return format!("Versión de Windows  {build}\nAPI WebAuthn detectada  {reported}\nAPI WebAuthn necesaria  {MIN_SECURITY_KEY_API_VERSION} o posterior\n\nEsta comprobación solo evalúa Windows. Verifica tu llave en un equipo compatible.");
+    }
     format!(
         "Windows build  {build}\nReported WebAuthn API  {reported}\nRequired WebAuthn API  {MIN_SECURITY_KEY_API_VERSION} or later\n\nThis check measures Windows API support. A security key that is set up still needs fresh verification on a compatible setup."
     )
@@ -90,8 +93,8 @@ pub(crate) fn show_key_compatibility(window: HWND, reported: u32) {
             DETAILS => {
                 let _ = task_dialog(
                     window,
-                    w!("Mexasafe · Security-key compatibility"),
-                    w!("Security-key compatibility"),
+                    localized_wide!("Mexasafe · Security-key compatibility", "Mexasafe · Compatibilidad de la llave"),
+                    localized_wide!("Security-key compatibility", "Compatibilidad de la llave"),
                     &compatibility_details(reported, local_build),
                     &[],
                     true,
@@ -101,9 +104,10 @@ pub(crate) fn show_key_compatibility(window: HWND, reported: u32) {
             COMBINATIONS => {
                 let _ = task_dialog(
                     window,
-                    w!("Mexasafe · Windows and security-key combinations"),
-                    w!("Windows and security-key combinations"),
-                    COMBINATION_EVIDENCE,
+                    localized_wide!("Mexasafe · Windows and security-key combinations", "Mexasafe · Windows y llaves compatibles"),
+                    localized_wide!("Windows and security-key combinations", "Windows y llaves compatibles"),
+                    crate::window::home::tr(COMBINATION_EVIDENCE,
+                        "Windows 11 x64, compilación 26200, con llave FIDO USB registrada.\n\nUna prueba de desarrollo sin firma confirmó la aprobación con llave, los nombres de archivo y la reapertura de la versión guardada.\n\nLa certificación por actualización, modelo y firmware sigue pendiente."),
                     &[],
                     true,
                 );
@@ -138,54 +142,54 @@ unsafe extern "system" fn compatibility_dialog(
     unsafe {
         match message {
             WM_INITDIALOG => {
-                SetWindowTextW(window, w!("Mexasafe · Security-key compatibility"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Security-key compatibility", "Mexasafe · Compatibilidad de la llave"));
                 let controls = [
                     (w!("STATIC"), w!(""), SS_OWNERDRAW, ICON, [161, 9, 52, 40]),
                     (
                         w!("STATIC"),
-                        w!("Windows security-key support unavailable"),
+                        localized_wide!("Windows security-key support unavailable", "Windows no puede verificar la llave"),
                         SS_CENTER,
                         HEADING,
                         [13, 55, 348, 25],
                     ),
                     (
                         w!("STATIC"),
-                        w!("Required security-key support could not be verified."),
+                        localized_wide!("Required security-key support could not be verified.", "No se pudo confirmar la compatibilidad con la llave."),
                         SS_CENTER | SS_CENTERIMAGE,
                         WARNING,
                         [13, 85, 348, 21],
                     ),
                     (
                         w!("STATIC"),
-                        w!("Use a compatible Windows setup for fresh verification."),
+                        localized_wide!("Use a compatible Windows setup for fresh verification.", "Usa una versión compatible de Windows para verificar tu llave."),
                         SS_CENTER,
                         0,
                         [13, 111, 348, 15],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("View compatibility details"),
+                        localized_wide!("View compatibility details", "Ver detalles de compatibilidad"),
                         WS_TABSTOP | BS_OWNERDRAW as u32,
                         DETAILS,
                         [56, 133, 142, 19],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Recovery options"),
+                        localized_wide!("Recovery options", "Opciones de recuperación"),
                         WS_TABSTOP,
                         RECOVERY,
                         [207, 133, 111, 19],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Windows and security-key combinations"),
+                        localized_wide!("Windows and security-key combinations", "Windows y llaves compatibles"),
                         WS_TABSTOP,
                         COMBINATIONS,
                         [56, 161, 178, 17],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Close"),
+                        localized_wide!("Close", "Cerrar"),
                         WS_TABSTOP,
                         IDCANCEL,
                         [250, 161, 68, 17],
@@ -242,12 +246,17 @@ mod tests {
     #[test]
     fn windows_probe_reports_the_local_build() {
         let build = windows_build().expect("Windows did not return its running build");
-        let details = compatibility_details(MIN_SECURITY_KEY_API_VERSION - 1, Some(build));
-        assert!(details.contains(&format!("Windows build  {}", build.base)));
-        assert!(details.contains(&format!(
-            "Required WebAuthn API  {MIN_SECURITY_KEY_API_VERSION}"
-        )));
-        assert!(compatibility_details(0, None).contains("Windows build  Unavailable"));
+        crate::window::home::in_language(false, || {
+            let details = compatibility_details(MIN_SECURITY_KEY_API_VERSION - 1, Some(build));
+            assert!(details.contains(&format!("Windows build  {}", build.base)));
+            assert!(details.contains(&format!(
+                "Required WebAuthn API  {MIN_SECURITY_KEY_API_VERSION}"
+            )));
+            assert!(compatibility_details(0, None).contains("Windows build  Unavailable"));
+        });
+        crate::window::home::in_language(true, || {
+            assert!(compatibility_details(0, None).contains("API WebAuthn detectada  0"));
+        });
     }
 
     #[test]

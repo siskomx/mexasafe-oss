@@ -12,7 +12,7 @@ use std::{
 };
 
 use windows_sys::{
-    Wdk::Storage::FileSystem::{FILE_OPEN, FILE_OPEN_NO_RECALL},
+    Wdk::Storage::FileSystem::{FILE_OPEN, FILE_OPEN_FOR_FREE_SPACE_QUERY, FILE_OPEN_NO_RECALL},
     Win32::{
         Foundation::{
             NTSTATUS, STATUS_ACCESS_DENIED, STATUS_CANCELLED, STATUS_END_OF_FILE,
@@ -129,8 +129,7 @@ impl ProtectedRemoteMount {
                 }
             })
             .map_err(|_| STATUS_ACCESS_DENIED)??;
-        let parent = wide_local_path(path.parent().ok_or(STATUS_INVALID_PARAMETER)?)
-            .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        let volume = super::volume_root(path).map_err(|_| STATUS_INVALID_PARAMETER)?;
         let path = wide_local_path(path).map_err(|_| STATUS_INVALID_PARAMETER)?;
         let service = service_user_sid().map_err(|_| STATUS_ACCESS_DENIED)?;
         let user = operator.user_sid();
@@ -172,7 +171,7 @@ impl ProtectedRemoteMount {
                     null(),
                     access.as_ptr(),
                     mount_point.as_ptr(),
-                    parent.as_ptr(),
+                    volume.as_ptr(),
                     serial,
                     callback,
                     Arc::as_ptr(&state).cast(),
@@ -188,7 +187,7 @@ impl ProtectedRemoteMount {
         let mount = Self {
             native: NonNull::new(native).ok_or(STATUS_IO_DEVICE_ERROR)?,
             _state: state,
-            _volume_directory: parent,
+            _volume_directory: volume,
             _ancestors: ancestors,
             operator: reopened,
             authority: Arc::clone(&authority),
@@ -376,7 +375,8 @@ impl MountedRemote {
                 desired_access: req.access & !(WRITE_DAC | WRITE_OWNER),
                 share_access: req.share,
                 disposition: req.options >> 24,
-                create_options: (req.options & 0x00ff_ffff) & !FILE_OPEN_NO_RECALL,
+                create_options: (req.options & 0x00ff_ffff)
+                    & !(FILE_OPEN_NO_RECALL | FILE_OPEN_FOR_FREE_SPACE_QUERY),
                 custom_security: false,
             };
             let decoded = native.decode().map_err(status)?;

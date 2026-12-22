@@ -208,6 +208,7 @@ pub struct EnrollmentAttempt {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAttempt {
     attempt: EnrollmentAttempt,
+    root: [u8; 16],
     lost: [u8; 16],
 }
 
@@ -224,6 +225,12 @@ impl RecoveryAttempt {
         self.attempt.challenge
     }
 
+    /// The configured enrollment whose recovery grant admitted this attempt.
+    pub fn root(self) -> [u8; 16] {
+        self.root
+    }
+
+    /// The credential to replace: `root` or its authenticated descendant.
     pub fn lost(self) -> [u8; 16] {
         self.lost
     }
@@ -1122,7 +1129,8 @@ impl Coordinator {
         self.begin_management(deadline, execution, vault, ManagementPurpose::Enrollment)
     }
 
-    /// Recovery grants apply only to one lost enrollment in the trusted vault.
+    /// Recovery grants apply only to one configured enrollment in the trusted
+    /// vault and the credentials that replaced it.
     pub fn begin_recovery(
         &self,
         deadline: u64,
@@ -1130,13 +1138,26 @@ impl Coordinator {
         vault: VaultId,
         lost: [u8; 16],
     ) -> Result<(RecoveryAttempt, ApprovalCancellation), Error> {
+        self.begin_descendant_recovery(deadline, execution, vault, lost, lost)
+    }
+
+    /// The caller must have resolved `lost` from `root` with
+    /// `Ledger::recovery_descendant`. The grant is checked against `root`.
+    pub(crate) fn begin_descendant_recovery(
+        &self,
+        deadline: u64,
+        execution: ExecutionIdentity,
+        vault: VaultId,
+        root: [u8; 16],
+        lost: [u8; 16],
+    ) -> Result<(RecoveryAttempt, ApprovalCancellation), Error> {
         let (attempt, cancellation) = self.begin_management(
             deadline,
             execution,
             vault,
-            ManagementPurpose::Recovery(lost),
+            ManagementPurpose::Recovery(root),
         )?;
-        Ok((RecoveryAttempt { attempt, lost }, cancellation))
+        Ok((RecoveryAttempt { attempt, root, lost }, cancellation))
     }
 
     pub fn begin_setup(
@@ -1337,7 +1358,7 @@ impl Coordinator {
     ) -> Result<(), Error> {
         self.authority()?.require_management(
             attempt.attempt,
-            ManagementPurpose::Recovery(attempt.lost),
+            ManagementPurpose::Recovery(attempt.root),
             execution,
             self.now(),
         )
@@ -1348,7 +1369,7 @@ impl Coordinator {
     }
 
     pub fn cancel_recovery(&self, attempt: RecoveryAttempt) -> Result<(), Error> {
-        self.cancel_management(attempt.attempt, ManagementPurpose::Recovery(attempt.lost))
+        self.cancel_management(attempt.attempt, ManagementPurpose::Recovery(attempt.root))
     }
 
     fn cancel_management(
@@ -1409,7 +1430,7 @@ impl Coordinator {
     ) -> Result<T, PublishError<E>> {
         self.commit_management(
             attempt.attempt,
-            ManagementPurpose::Recovery(attempt.lost),
+            ManagementPurpose::Recovery(attempt.root),
             execution,
             commit,
         )
@@ -1427,7 +1448,7 @@ impl Coordinator {
         state
             .require_management(
                 attempt.attempt,
-                ManagementPurpose::Recovery(attempt.lost),
+                ManagementPurpose::Recovery(attempt.root),
                 execution,
                 self.now(),
             )

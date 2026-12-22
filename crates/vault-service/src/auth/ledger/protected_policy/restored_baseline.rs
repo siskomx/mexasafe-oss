@@ -4,10 +4,13 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::*;
 
+/// The restored backup's checkpoint and the digest of the policy it runs under.
+type Baseline = ([u8; 32], [u8; 32]);
+
 const HEADER: [u8; 8] = *b"MXPRB\0\x01\0";
 
 impl Ledger {
-    pub(crate) fn restored_policy_baseline(&self) -> Result<Option<([u8; 32], [u8; 32])>, Error> {
+    pub(crate) fn restored_policy_baseline(&self) -> Result<Option<Baseline>, Error> {
         read_baseline(&self.connection, &self.key)
     }
 
@@ -15,6 +18,7 @@ impl Ledger {
         &self,
         checkpoint: [u8; 32],
         policy: [u8; 32],
+        folders: &[KnownFolder],
     ) -> Result<(), Error> {
         if checkpoint == [0; 32] || policy == [0; 32] {
             return Err(Error::InvalidRecord);
@@ -33,6 +37,19 @@ impl Ledger {
         // install's paths, native identities and policy bytes.
         tx.execute("DELETE FROM protected_policy_edits", [])?;
         tx.execute("DELETE FROM protected_folder_releases", [])?;
+        // A later backup of this vault must still name every folder.
+        tx.execute_batch(RESTORED_FOLDERS_SCHEMA)?;
+        tx.execute("DELETE FROM restored_protected_folders", [])?;
+        for (position, folder) in folders.iter().enumerate() {
+            let position = position as i64;
+            let body = seal_payload(
+                &self.key, FOLDER_HEADER, &folder_binding(&self.key, position), folder.encode(),
+            )?;
+            tx.execute(
+                "INSERT INTO restored_protected_folders(position,body) VALUES(?1,?2)",
+                rusqlite::params![position, body],
+            )?;
+        }
         let mut body = Zeroizing::new(Vec::with_capacity(64));
         body.extend(checkpoint);
         body.extend(policy);
@@ -48,7 +65,7 @@ impl Ledger {
 fn read_baseline(
     connection: &Connection,
     key: &LedgerKey,
-) -> Result<Option<([u8; 32], [u8; 32])>, Error> {
+) -> Result<Option<Baseline>, Error> {
     let body: Option<Vec<u8>> = connection
         .query_row(
             "SELECT substr(body,1,?1) FROM restored_protected_policy WHERE id=1",

@@ -377,14 +377,15 @@ impl Ledger {
         anchor: ResourceId,
     ) -> Result<Option<(Resource, ManifestId)>, Error> {
         if configured.operator != principal
-            || configured.credential != credential
             || configured.resource != anchor
+            || self.reconcile_on(connection, principal, configured.credential)? != Some(credential)
         {
             return Ok(None);
         }
-        let scope = configured
+        let mut scope = configured
             .empty_root_scope()
             .map_err(|_| Error::InvalidRecord)?;
+        scope.credential = credential;
         let Some(checkpoint) = self
             .checked_folder_checkpoint_on(connection, scope, principal)?
             .filter(|record| record.published)

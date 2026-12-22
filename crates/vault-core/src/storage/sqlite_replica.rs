@@ -227,7 +227,7 @@ fn finish_snapshot(
 }
 
 fn copy_staged_rows(source: &Connection, destination: &Connection) -> Result<(), ReplicaError> {
-    const TABLES: [&str; 9] = [
+    const TABLES: [&str; 11] = [
         "objects",
         "object_parts",
         "manifests",
@@ -235,6 +235,8 @@ fn copy_staged_rows(source: &Connection, destination: &Connection) -> Result<(),
         "quota",
         "history_retention",
         "history_rule",
+        "history_kept",
+        "history_retired",
         "edit_checkpoints",
         "workspace_checkpoints",
     ];

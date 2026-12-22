@@ -8,6 +8,18 @@ use crate::prompt::document_change::ProtectedPolicyChange;
 pub(super) const READ: u8 = 60;
 const ROW: u8 = 61;
 const END: u8 = 62;
+const FEATURES: u8 = 65;
+/// Explicit discovery keeps normal folder and program enumeration unchanged.
+pub const FEATURES_INDEX: u32 = u32::MAX;
+
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Features {
+    pub sharing: bool,
+    pub database: bool,
+    pub sql_server: bool,
+    pub directory: bool,
+    pub audit: bool,
+}
 pub(super) const EDIT: u8 = 63;
 pub(super) const EDIT_STATUS: u8 = 64;
 pub const REPLY_BYTES: usize = wire::HEADER + 32 + 2 + MAX_SOURCE_BYTES;
@@ -20,6 +32,7 @@ pub struct Request {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Row {
+    Features(Features),
     Folder { collection: [u8; 16], path: String },
     Program { path: String, signer: [u8; 32] },
 }
@@ -167,6 +180,14 @@ impl Request {
 pub fn encode_reply(id: RequestId, result: Result<Option<Row>, Refusal>) -> [u8; REPLY_BYTES] {
     let mut frame = [0; REPLY_BYTES];
     let tag = match result {
+        Ok(Some(Row::Features(features))) => {
+            frame[wire::HEADER] = u8::from(features.sharing)
+                | u8::from(features.database) << 1
+                | u8::from(features.sql_server) << 2
+                | u8::from(features.directory) << 3
+                | u8::from(features.audit) << 4;
+            FEATURES
+        }
         Ok(Some(row)) => {
             let (scope, path, program) = match row {
                 Row::Folder { collection, path } => {
@@ -175,6 +196,7 @@ pub fn encode_reply(id: RequestId, result: Result<Option<Row>, Refusal>) -> [u8;
                     (scope, path, false)
                 }
                 Row::Program { path, signer } => (signer, path, true),
+                Row::Features(_) => unreachable!(),
             };
             if scope == [0; 32] || !valid_path(&path) {
                 return encode_reply(id, Err(Refusal::Unavailable));
@@ -199,6 +221,19 @@ pub fn decode_reply(id: RequestId, frame: &[u8]) -> Result<Result<Option<Row>, R
     let (actual, tag, data) = wire::split_header(frame)?;
     if frame.len() != REPLY_BYTES || actual != id || id.0 == [0; 16] {
         return Err(invalid);
+    }
+    if tag == FEATURES {
+        let bits = data[0];
+        if bits & !31 != 0 || data[1..].iter().any(|&byte| byte != 0) {
+            return Err(invalid);
+        }
+        return Ok(Ok(Some(Row::Features(Features {
+            sharing: bits & 1 != 0,
+            database: bits & 2 != 0,
+            sql_server: bits & 4 != 0,
+            directory: bits & 8 != 0,
+            audit: bits & 16 != 0,
+        }))));
     }
     if tag != ROW {
         if data.iter().any(|&byte| byte != 0) {
@@ -232,4 +267,15 @@ pub fn decode_reply(id: RequestId, frame: &[u8]) -> Result<Result<Option<Row>, R
 
 fn valid_path(path: &str) -> bool {
     !path.is_empty() && path.len() <= MAX_SOURCE_BYTES && !path.chars().any(char::is_control)
+}
+
+#[test]
+fn configured_business_features_are_scoped_to_the_request() {
+    let id = RequestId([1; 16]);
+    let features = Features { sql_server: true, audit: true, ..Features::default() };
+    let mut bytes = encode_reply(id, Ok(Some(Row::Features(features))));
+    assert_eq!(decode_reply(id, &bytes).unwrap().unwrap(), Some(Row::Features(features)));
+    assert!(decode_reply(RequestId([2; 16]), &bytes).is_err());
+    bytes[wire::HEADER] |= 128;
+    assert!(decode_reply(id, &bytes).is_err());
 }

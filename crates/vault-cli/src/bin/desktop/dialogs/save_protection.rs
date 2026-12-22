@@ -95,9 +95,9 @@ unsafe extern "system" fn save_dialog(
                             window,
                             COPY_STATUS,
                             if copied {
-                                w!("Diagnostic ID copied.")
+                                localized_wide!("Diagnostic ID copied.", "Código de diagnóstico copiado.")
                             } else {
-                                w!("Could not copy the diagnostic ID.")
+                                localized_wide!("Could not copy the diagnostic ID.", "No se pudo copiar el código.")
                             },
                         );
                         1
@@ -117,24 +117,24 @@ unsafe extern "system" fn save_dialog(
 fn retry_guidance(state: Option<OpenState>) -> &'static str {
     match state {
         Some(OpenState::SaveBlockedByProtection) => {
-            "The protected session is active. Once Windows security clears the block, use Save in the approved app."
+            crate::window::home::tr("The protected session is active. Once Windows security clears the block, use Save in the approved app.", "La sesión sigue activa. Cuando Windows quite el bloqueo, usa Guardar en la aplicación autorizada.")
         }
         Some(OpenState::Active | OpenState::SaveBusy) => {
-            "The protected session is active. Use Save in the approved app when it is ready."
+            crate::window::home::tr("The protected session is active. Use Save in the approved app when it is ready.", "La sesión sigue activa. Usa Guardar cuando la aplicación autorizada esté lista.")
         }
         Some(OpenState::SavePaused) => {
-            "Storage needs attention before you can save. Check the vault storage status."
+            crate::window::home::tr("Storage needs attention before you can save. Check the vault storage status.", "Antes de guardar, revisa el estado del almacenamiento de la bóveda.")
         }
         Some(OpenState::Reverifying) => {
-            "Complete security-key verification before retrying Save in the approved app."
+            crate::window::home::tr("Complete security-key verification before retrying Save in the approved app.", "Verifica tu llave de seguridad antes de volver a guardar en la aplicación autorizada.")
         }
         Some(OpenState::SaveUnconfirmed) => {
-            "The latest save is unconfirmed. Reopen the file to check the vault version."
+            crate::window::home::tr("The latest save is unconfirmed. Reopen the file to check the vault version.", "No se confirmó el último guardado. Vuelve a abrir el archivo para revisar la versión de la bóveda.")
         }
         Some(state) if retry_ended(state) => {
-            "This session has ended. Reopen the file with fresh approval."
+            crate::window::home::tr("This session has ended. Reopen the file with fresh approval.", "La sesión terminó. Vuelve a abrir el archivo y autoriza el acceso.")
         }
-        _ => "Save readiness is unconfirmed. Check the protected session status.",
+        _ => crate::window::home::tr("Save readiness is unconfirmed. Check the protected session status.", "No se pudo confirmar si puedes guardar. Revisa la sesión protegida."),
     }
 }
 
@@ -143,56 +143,56 @@ fn retry_ended(state: OpenState) -> bool {
 }
 
 fn build(window: HWND, copy_public_id: bool) -> bool {
-    let diagnostic: Vec<_> = format!("Diagnostic ID {DIAGNOSTIC}")
+    let diagnostic: Vec<_> = format!("{} {DIAGNOSTIC}", crate::window::home::tr("Diagnostic ID", "Diagnóstico"))
         .encode_utf16()
         .chain([0])
         .collect();
     let controls = [
         (
             w!("STATIC"),
-            w!("Endpoint protection paused this save"),
+            localized_wide!("Endpoint protection paused this save", "Windows detuvo el guardado"),
             0,
             HEADING,
             [15, 10, 352, 26],
         ),
         (
             w!("STATIC"),
-            w!("The blocked save left the vault version unchanged."),
+            localized_wide!("The blocked save left the vault version unchanged.", "La versión de la bóveda no cambió."),
             0,
             PRESERVED,
             [15, 43, 352, 15],
         ),
         (
             w!("STATIC"),
-            w!("Windows security blocked the write."),
+            localized_wide!("Windows security blocked the write.", "Seguridad de Windows bloqueó la escritura."),
             0,
             REASON,
             [15, 62, 352, 15],
         ),
         (
             w!("BUTTON"),
-            w!("Retry in approved app"),
+            localized_wide!("Check save status", "Ver estado del guardado"),
             WS_TABSTOP | BS_OWNERDRAW as u32,
             RETRY,
             [15, 84, 128, 22],
         ),
         (
             w!("BUTTON"),
-            w!("Copy diagnostic ID"),
+            localized_wide!("Copy diagnostic ID", "Copiar diagnóstico"),
             WS_TABSTOP,
             COPY_DIAGNOSTIC,
             [151, 84, 110, 22],
         ),
         (
             w!("BUTTON"),
-            w!("Close"),
+            localized_wide!("Close", "Cerrar"),
             WS_TABSTOP,
             IDCANCEL,
             [297, 84, 70, 22],
         ),
         (
             w!("STATIC"),
-            w!("Check whether the protected session can accept another save."),
+            localized_wide!("Check whether the protected session can accept another save.", "Comprueba si ya puedes guardar en la sesión protegida."),
             0,
             RETRY_STATUS,
             [15, 115, 352, 27],
@@ -211,7 +211,7 @@ fn build(window: HWND, copy_public_id: bool) -> bool {
     }
     // SAFETY: These controls belong to the live native dialog.
     unsafe {
-        SetWindowTextW(window, w!("Mexasafe · Save blocked"));
+        SetWindowTextW(window, localized_wide!("Mexasafe · Save blocked", "Mexasafe · Guardado bloqueado"));
         SendMessageW(
             GetDlgItem(window, HEADING),
             WM_SETFONT,
@@ -250,6 +250,12 @@ mod tests {
         );
         assert!(retry_guidance(Some(OpenState::KeyRemoved)).contains("fresh approval"));
         assert!(retry_guidance(None).contains("unconfirmed"));
+        crate::window::home::in_language(true, || {
+            assert!(retry_guidance(Some(OpenState::KeyRemoved)).contains("autoriza el acceso"));
+            assert!(retry_guidance(Some(OpenState::SaveUnconfirmed)).contains("No se confirmó"));
+            assert!(retry_guidance(Some(OpenState::Reverifying)).contains("llave de seguridad"));
+            assert!(retry_guidance(None).contains("Revisa la sesión protegida"));
+        });
     }
 
     #[test]

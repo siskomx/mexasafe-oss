@@ -141,7 +141,7 @@ fn list_folders(
             Some(protected_policy::Row::Folder { collection, path }) => {
                 folders.push((collection, path));
             }
-            Some(protected_policy::Row::Program { .. }) => {}
+            Some(protected_policy::Row::Program { .. } | protected_policy::Row::Features(_)) => {}
             None => return Ok(folders),
         }
     }

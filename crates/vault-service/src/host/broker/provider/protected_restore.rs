@@ -48,12 +48,24 @@ impl Provider {
                 .ok_or(State::Failed)?;
             if assignment.collection != scope.collection
                 || assignment.operator != caller.principal
-                || assignment.credential != scope.credential
                 || assignment.resource != scope.mount.resource
                 || restore.review.digest() != scope.review
                 || !current()
             {
                 return Err(State::Failed);
+            }
+            let whole_folder = restore.review.whole_folder();
+            if whole_folder
+                && !paths
+                    .history_grants
+                    .get(&(
+                        caller.principal,
+                        scope.collection.collection,
+                        scope.collection.key_id,
+                    ))
+                    .is_some_and(|grant| grant.restore_collection)
+            {
+                return Err(State::Declined);
             }
             stage = "ledger";
             let owner = service_user_sid().map_err(|_| State::Failed)?;
@@ -61,6 +73,10 @@ impl Provider {
                 .map_err(|_| State::Failed)?;
             let mut ledger = windows_key::open(&paths.ledger_directory, scope.collection.vault)
                 .map_err(|_| State::Failed)?;
+            // The policy keeps naming the original key after a replacement.
+            if !ledger.resolves_to(assignment.operator, assignment.credential, scope.credential) {
+                return Err(State::Failed);
+            }
             let enrollment = ledger
                 .current(scope.credential)
                 .map_err(|_| State::Failed)?;
@@ -108,14 +124,34 @@ impl Provider {
                                 vault: scope.collection.vault,
                                 resource: scope.mount.resource,
                                 profile: caller.profile,
-                                action: prompt::document_change::Action::RestoreProtectedFile {
-                                    collection: scope.collection.collection,
-                                    current: restore.review.current.sequence,
-                                    retained: restore.review.retained.sequence,
+                                action: if restore.review.path
+                                    == vault_protocol::broker::protected_history::COPY_FOLDER
+                                {
+                                    prompt::document_change::Action::CopyCollection {
+                                        collection: scope.collection.collection,
+                                        current: restore.review.current.sequence,
+                                        retained: restore.review.retained.sequence,
+                                    }
+                                } else if whole_folder {
+                                    prompt::document_change::Action::RestoreCollection {
+                                        collection: scope.collection.collection,
+                                        current: restore.review.current.sequence,
+                                        retained: restore.review.retained.sequence,
+                                    }
+                                } else {
+                                    prompt::document_change::Action::RestoreProtectedFile {
+                                        collection: scope.collection.collection,
+                                        current: restore.review.current.sequence,
+                                        retained: restore.review.retained.sequence,
+                                    }
                                 },
                                 user_label: user,
                                 application_label: path,
-                                document_label: "Protected file",
+                                document_label: if whole_folder {
+                                    "Protected folder"
+                                } else {
+                                    "Protected file"
+                                },
                                 verify_for_ms,
                             },
                             rp_id: request.rp_id(),
@@ -165,6 +201,58 @@ impl Provider {
             present().map_err(|_| State::Declined)?;
 
             stage = "admission";
+            if whole_folder {
+                use crate::auth::ledger::{HistoryAuditAction, HistoryOutcome};
+                let admission = ledger
+                    .record_history_admission(
+                        attempt.session,
+                        scope.collection,
+                        caller.principal,
+                        HistoryAuditAction::RestoreCollection {
+                            current: restore.review.current.sequence,
+                            retained: restore.review.retained.sequence,
+                        },
+                    )
+                    .map_err(|_| State::Failed)?;
+                stage = "apply-folder";
+                let result = restore.apply_folder(current, |change| {
+                    interactive
+                        .require_current()
+                        .map_err(|_| DocumentError::InvalidLocation)?;
+                    let presence = present().map_err(|_| DocumentError::InvalidLocation)?;
+                    authority
+                        .publish_protected_restore(
+                            attempt,
+                            caller,
+                            scope,
+                            &durable,
+                            &presence,
+                            || change.publish(),
+                        )
+                        .map_err(|err| match err {
+                            PublishError::Authority(error) => DocumentError::Authority(error),
+                            PublishError::Storage(error) => DocumentError::Storage(error),
+                        })
+                });
+                let (reply, outcome) = match result {
+                    Ok(head) => (
+                        State::Committed(vault_protocol::VersionId(head.root.revision)),
+                        HistoryOutcome::Committed,
+                    ),
+                    Err(DocumentError::Storage(
+                        vault_core::storage::sqlite::Error::DurabilityUnknown(_),
+                    )) => (State::Unconfirmed, HistoryOutcome::Unconfirmed),
+                    Err(_) => (State::Failed, HistoryOutcome::Failed),
+                };
+                if ledger.record_history_outcome(admission, outcome).is_err() {
+                    crate::host::publish_audit_notice(
+                        scope.collection.vault,
+                        crate::audit_health::Notice::HistoryOutcomeMissing,
+                    );
+                    return Err(State::Unconfirmed);
+                }
+                return Ok(reply);
+            }
             let target = DocumentTarget {
                 session: attempt.session,
                 resource: restore.review.resource,

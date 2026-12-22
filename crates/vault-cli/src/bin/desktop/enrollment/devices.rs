@@ -36,7 +36,9 @@ const MAX_KEYS: usize = 32;
 const FIDO_USAGE_PAGE: u16 = 0xf1d0;
 const FIDO_USAGE: u16 = 1;
 const FIDO_REPORT_BYTES: u16 = 65;
-const UNAVAILABLE: &str = "Windows could not list connected security keys.";
+pub(super) const TOO_MANY: &str =
+    "Too many security keys are connected. Disconnect unused keys and try again.";
+pub(super) const UNAVAILABLE: &str = "Windows could not list connected security keys.";
 
 pub(crate) struct ConnectedKey {
     pub instance: String,
@@ -81,9 +83,7 @@ pub(super) fn list(assisted: bool) -> Result<Vec<ConnectedKey>, &'static str> {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(device));
             if devices.len() > MAX_KEYS {
-                return Err(
-                    "Too many security keys are connected. Disconnect unused keys and try again.",
-                );
+                return Err(TOO_MANY);
             }
         }
         rest = next;

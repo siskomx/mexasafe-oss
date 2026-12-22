@@ -12,10 +12,17 @@ pub(super) fn run(vault: VaultId, lost: [u8; 16], path: &Path) -> Result<(), &'s
     let outcome = recovery_requests::replace(Scope { vault, lost }, read_material(path)?, || {
         println!("Complete the security-key prompts to replace the lost key.");
     })?;
+    replacement_result(outcome)
+}
+
+#[cfg(windows)]
+fn replacement_result(outcome: State) -> Result<(), &'static str> {
     match outcome {
-        State::Replaced => Ok(()),
+        State::Replaced | State::ReplacementRecord(_) => Ok(()),
         State::Declined => Err("Replacement was declined. The lost credential remains locked."),
-        State::Failed => Err("Recovery failed. The lost credential may already be locked."),
+        State::Failed => Err(
+            "Recovery failed. The lost credential may already be locked. If it was replaced before, recover-status prints the ID of the current key to recover.",
+        ),
         State::MaterialRejected => Err(
             "The service could not verify the recovery package with the supplied unlock key for this credential.",
         ),
@@ -29,6 +36,15 @@ pub(super) fn run(vault: VaultId, lost: [u8; 16], path: &Path) -> Result<(), &'s
             Err("The service could not confirm whether recovery was committed. Run recover-status.")
         }
     }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn replacement_result_accepts_the_committed_record_only_on_success() {
+    assert!(replacement_result(State::ReplacementRecord([1; 16])).is_ok());
+    assert!(replacement_result(State::Replaced).is_ok());
+    assert!(replacement_result(State::Locked).is_err());
+    assert!(replacement_result(State::Unconfirmed).is_err());
 }
 
 #[cfg(windows)]

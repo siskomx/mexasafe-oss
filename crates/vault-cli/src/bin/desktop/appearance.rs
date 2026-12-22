@@ -36,6 +36,22 @@ enum Revocation {
     Discarded = 2,
 }
 
+impl Revocation {
+    fn labels(self) -> (&'static str, &'static str) {
+        use crate::window::home::tr;
+        match self {
+            Self::Closing => (
+                tr("Locking protected session", "Bloqueando la sesión protegida"),
+                tr("Access ended. Closing the approved app.", "Acceso cerrado. Cerrando el programa autorizado."),
+            ),
+            Self::Discarded => (
+                tr("Protected session ended", "Terminó la sesión protegida"),
+                tr("Unsaved changes were discarded.", "Se descartaron los cambios sin guardar."),
+            ),
+        }
+    }
+}
+
 fn revocation(state: Option<OpenState>) -> Option<Revocation> {
     match state {
         Some(OpenState::Revoking) => Some(Revocation::Closing),
@@ -81,14 +97,10 @@ pub(super) fn update_revocation(window: HWND, state: Option<OpenState>) {
         {
             return;
         }
-        let caption = match stage {
-            Revocation::Closing => {
-                w!("Locking protected session. Access ended. Closing the approved app.")
-            }
-            Revocation::Discarded => w!("Protected session ended. Unsaved changes were discarded."),
-        };
+        let (title, detail) = stage.labels();
+        let caption: Vec<_> = format!("{title}. {detail}").encode_utf16().chain([0]).collect();
         SetWindowLongPtrW(notice, GWLP_USERDATA, stage as isize);
-        SetWindowTextW(notice, caption);
+        SetWindowTextW(notice, caption.as_ptr());
         position_revocation(window);
         SetWindowPos(
             notice,
@@ -101,6 +113,10 @@ pub(super) fn update_revocation(window: HWND, state: Option<OpenState>) {
         );
         InvalidateRect(notice, std::ptr::null(), 1);
         UpdateWindow(notice);
+        // This control only contains a fixed outcome, never a document title.
+        windows_sys::Win32::UI::Accessibility::NotifyWinEvent(
+            EVENT_OBJECT_LIVEREGIONCHANGED, notice, OBJID_CLIENT, 0,
+        );
         KillTimer(window, REVOCATION_TIMER);
         if matches!(stage, Revocation::Discarded)
             && SetTimer(window, REVOCATION_TIMER, 4500, None) == 0
@@ -116,6 +132,12 @@ mod tests {
 
     #[test]
     fn revocation_notice_requires_the_reported_outcome() {
+        for (spanish, word) in [(false, "discarded"), (true, "descartaron")] {
+            crate::window::home::in_language(spanish, || {
+                assert!(Revocation::Discarded.labels().1.contains(word));
+                assert!(!Revocation::Closing.labels().1.contains(word));
+            });
+        }
         for state in [
             None,
             Some(OpenState::Pending),
@@ -189,7 +211,8 @@ pub(super) fn draw_revocation(lparam: LPARAM) -> LRESULT {
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, ink);
         SelectObject(dc, font(false, true));
-        let line = |text, top, bottom| {
+        let line = |text: &str, top, bottom| {
+            let units: Vec<_> = text.encode_utf16().collect();
             let mut row = RECT {
                 left: 16,
                 right: rect.right - 16,
@@ -198,31 +221,17 @@ pub(super) fn draw_revocation(lparam: LPARAM) -> LRESULT {
             };
             DrawTextW(
                 dc,
-                text,
-                -1,
+                units.as_ptr(),
+                units.len() as i32,
                 &mut row,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         };
-        line(
-            if closed {
-                w!("Protected session ended")
-            } else {
-                w!("Locking protected session")
-            },
-            17,
-            46,
-        );
+        let stage = if closed { Revocation::Discarded } else { Revocation::Closing };
+        let (title, detail) = stage.labels();
+        line(title, 17, 46);
         SelectObject(dc, font(false, false));
-        line(
-            if closed {
-                w!("Unsaved changes were discarded.")
-            } else {
-                w!("Access ended. Closing the approved app.")
-            },
-            49,
-            76,
-        );
+        line(detail, 49, 76);
         let center = rect.right / 2;
         let pen = CreatePen(PS_SOLID, 3, accent);
         SelectObject(dc, pen);
@@ -614,6 +623,17 @@ pub(super) fn paint_migration_stages(dc: HDC, bounds: RECT, ready: bool) {
     }
 }
 
+pub(super) fn refresh_system_colors(window: HWND) {
+    // Include child controls when a Windows contrast theme supersedes dark mode.
+    // Queue the repaint so Windows can finish processing its settings change.
+    unsafe {
+        RedrawWindow(
+            window, std::ptr::null(), null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+        );
+    }
+}
+
 pub(super) fn invalidate(window: HWND) {
     // SAFETY: The caller supplies the live desktop window.
     unsafe { InvalidateRect(window, std::ptr::null(), 1) };
@@ -853,7 +873,8 @@ pub(super) fn draw_button(lparam: LPARAM) -> LRESULT {
         }
         let disabled = draw.itemState & ODS_DISABLED != 0;
         let selected = draw.itemState & ODS_SELECTED != 0;
-        let custom = !disabled && !high_contrast();
+        let contrast = high_contrast();
+        let custom = !disabled && !contrast;
         let brush = if custom {
             CreateSolidBrush(if selected { PRESSED_TEAL } else { TEAL })
         } else {
@@ -863,9 +884,23 @@ pub(super) fn draw_button(lparam: LPARAM) -> LRESULT {
                 COLOR_BTNFACE
             })
         };
-        FillRect(draw.hDC, &draw.rcItem, brush);
         if custom {
+            let r = draw.rcItem;
+            let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 10, 10);
+            if region.is_null() {
+                FillRect(draw.hDC, &r, brush);
+            } else {
+                FillRect(draw.hDC, &r, GetSysColorBrush(COLOR_WINDOW));
+                FillRgn(draw.hDC, region, brush);
+                DeleteObject(region);
+            }
             DeleteObject(brush);
+        } else {
+            FillRect(draw.hDC, &draw.rcItem, brush);
+            if contrast {
+                let edge = if disabled { COLOR_GRAYTEXT } else { COLOR_BTNTEXT };
+                FrameRect(draw.hDC, &draw.rcItem, GetSysColorBrush(edge));
+            }
         }
         let saved = SaveDC(draw.hDC);
         if saved != 0 {
@@ -1007,7 +1042,7 @@ pub(super) fn draw_split_button(draw: &NMCUSTOMDRAW) -> LRESULT {
     CDRF_SKIPDEFAULT as LRESULT
 }
 
-fn high_contrast() -> bool {
+pub(super) fn high_contrast() -> bool {
     let mut settings = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()

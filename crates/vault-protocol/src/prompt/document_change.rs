@@ -17,6 +17,7 @@ pub(super) const RESTORE: u8 = 30;
 pub(super) const DELETE: u8 = 31;
 pub(super) const RESTORE_DELETED: u8 = 32;
 pub(super) const APPROVE_COLLECTION_SAVE: u8 = 35;
+pub(super) const COPY_COLLECTION: u8 = 45;
 pub(super) const RESTORE_COLLECTION: u8 = 36;
 pub(super) const APPROVE_PROTECTED_PROGRAMS: u8 = 37;
 pub(super) const PROTECT_FOLDER: u8 = 38;
@@ -87,6 +88,11 @@ pub enum Action {
         collection: [u8; 16],
         base_sequence: u64,
         summary: CollectionChangeSummary,
+    },
+    CopyCollection {
+        collection: [u8; 16],
+        current: u64,
+        retained: u64,
     },
     RestoreCollection {
         collection: [u8; 16],
@@ -184,6 +190,7 @@ pub fn encode_offer(offer: &Offer<'_>, output: &mut [u8]) -> Result<usize, Error
             }
             (APPROVE_COLLECTION_SAVE, collection, base)
         }
+        Action::CopyCollection { collection, current, retained } |
         Action::RestoreCollection {
             collection,
             current,
@@ -192,7 +199,8 @@ pub fn encode_offer(offer: &Offer<'_>, output: &mut [u8]) -> Result<usize, Error
             let mut revisions = [0; 16];
             revisions[..8].copy_from_slice(&current.to_le_bytes());
             revisions[8..].copy_from_slice(&retained.to_le_bytes());
-            (RESTORE_COLLECTION, collection, revisions)
+            let command = if matches!(scope.action, Action::CopyCollection { .. }) { COPY_COLLECTION } else { RESTORE_COLLECTION };
+            (command, collection, revisions)
         }
         Action::ApproveProtectedPrograms { digest, convert } => (
             if convert {
@@ -326,6 +334,14 @@ pub fn decode_offer(bytes: &[u8]) -> Result<Offer<'_>, Error> {
                 },
             }
         }
+        COPY_COLLECTION => {
+            let mut revisions = base.0.as_slice();
+            Action::CopyCollection {
+                collection: retained.0,
+                current: u64::from_le_bytes(*take(&mut revisions)?),
+                retained: u64::from_le_bytes(*take(&mut revisions)?),
+            }
+        }
         RESTORE_COLLECTION => {
             let mut revisions = base.0.as_slice();
             Action::RestoreCollection {
@@ -455,6 +471,7 @@ fn check_scope(scope: Scope<'_>) -> Result<(), Error> {
                 && summary.signature_changes <= summary.rewritten
                 && summary.newly_encrypted <= summary.rewritten
         }
+        Action::CopyCollection { collection, current, retained } |
         Action::RestoreCollection {
             collection,
             current,
@@ -515,6 +532,8 @@ fn application_label_limit(action: Action) -> usize {
     if matches!(
         action,
         Action::ApproveProtectedPrograms { .. }
+            | Action::CopyCollection { .. }
+            | Action::RestoreCollection { .. }
             | Action::RestoreProtectedFile { .. }
             | Action::EditProtectedPolicy { .. }
             | Action::StopProtectingFolder { .. }

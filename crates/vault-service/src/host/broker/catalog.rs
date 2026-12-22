@@ -1321,6 +1321,38 @@ impl Catalog {
         Ok(status)
     }
 
+    /// Match a requested credential to the configured enrollment it descends
+    /// from. An unresolved request keeps its own ID, so the exact grant check
+    /// that follows refuses anything outside the policy.
+    pub(super) fn recovery_scope(
+        &self,
+        authority: &Coordinator,
+        operator: PrincipalId,
+        vault: VaultId,
+        requested: [u8; 16],
+    ) -> ([u8; 16], [u8; 16]) {
+        let resolve = || {
+            // Only an operator with a recovery grant reaches the ledger.
+            if !authority.permits_activity_review(operator, vault).ok()? {
+                return None;
+            }
+            let paths = self.vaults.get(&vault)?;
+            let owner = service_user_sid().ok()?;
+            let _directory = pin_service_directory(&paths.ledger_directory, &owner).ok()?;
+            let ledger = windows_key::open(&paths.ledger_directory, vault).ok()?;
+            paths
+                .recovery_recipients
+                .iter()
+                .find_map(|(&root, &(affected, recipient))| {
+                    let lost = ledger
+                        .recovery_descendant(root, affected, recipient, requested)
+                        .ok()??;
+                    Some((root, lost))
+                })
+        };
+        resolve().unwrap_or((requested, requested))
+    }
+
     fn recovery_target(
         &self,
         attempt: RecoveryAttempt,
@@ -1331,7 +1363,7 @@ impl Catalog {
             .ok_or(RecoverySourceError::UnknownBinding)?;
         let binding = paths
             .recovery_recipients
-            .get(&attempt.lost())
+            .get(&attempt.root())
             .copied()
             .ok_or(RecoverySourceError::UnknownBinding)?;
         Ok((paths, binding))
@@ -1818,7 +1850,8 @@ impl Catalog {
                 .filter(|configured| {
                     configured.collection == child.collection
                         && configured.operator == intent.execution.principal
-                        && configured.credential == intent.credential
+                        && ledger.reconcile_credential(configured.operator, configured.credential)
+                            .is_ok_and(|current| current == Some(intent.credential))
                         && configured.resource == child.anchor
                 })
                 .ok_or(ApprovalDeclined)?;
@@ -1836,9 +1869,10 @@ impl Catalog {
             {
                 return Err(ApprovalDeclined);
             }
-            let scope = configured
+            let mut scope = configured
                 .empty_root_scope()
                 .map_err(|_| ApprovalDeclined)?;
+            scope.credential = intent.credential;
             Some(
                 ledger
                     .dedicated_folder_resources(
@@ -1993,7 +2027,6 @@ fn dedicated_folder_resources(
 ) -> Result<Option<FolderResources>, ledger::Error> {
     let mut assigned = paths.first_imports.values().filter(|configured| {
         configured.operator == principal
-            && configured.credential == credential
             && resources.binary_search(&configured.resource).is_ok()
     });
     let Some(configured) = assigned.next() else {
@@ -2002,9 +2035,13 @@ fn dedicated_folder_resources(
     if assigned.next().is_some() {
         return Err(ledger::Error::ApprovalMismatch);
     }
-    let scope = configured
+    if ledger.reconcile_credential(principal, configured.credential)? != Some(credential) {
+        return Err(ledger::Error::ApprovalMismatch);
+    }
+    let mut scope = configured
         .empty_root_scope()
         .map_err(|_| ledger::Error::InvalidRecord)?;
+    scope.credential = credential;
     ledger.dedicated_folder_resources(scope, principal, configured.resource, resources, &[])
 }
 

@@ -120,7 +120,19 @@ impl Opens {
             let observed = runtime
                 .open_state(entry.id.session)
                 .map_err(|_| Refusal::Unavailable)?;
-            if mounted_state(observed) && runtime.live_protected_mount(entry.id.session).is_some() {
+            if mounted_state(observed)
+                && let Some((mount, _)) = runtime.live_protected_mount(entry.id.session)
+            {
+                // Possible ransomware outranks advice to keep the folder open.
+                if mount.recent_bulk_change() {
+                    return Ok(State::BulkChange { collection: entry.collection });
+                }
+                if mount.unsaved_changes() {
+                    return Ok(State::Unsaved { collection: entry.collection });
+                }
+                if mount.low_capacity(caller) {
+                    return Ok(State::LowCapacity { collection: entry.collection });
+                }
                 // The receipt stays with the process that unlocked.
                 return Ok(State::Unlocked {
                     collection: entry.collection,
@@ -219,16 +231,17 @@ pub(super) fn register(
         .get(&(execution.principal, request.vault))
         .filter(|enrollment| enrollment.presence == PresenceProfile::ConnectionMonitored)
         .ok_or(Refusal::Denied)?;
-    let folder = settings
-        .folder
-        .as_ref()
-        .ok_or(Refusal::Denied)?
-        .catalog
+    let catalog = &settings.folder.as_ref().ok_or(Refusal::Denied)?.catalog;
+    // The protected assignment pins the original enrollment. The service resolves
+    // its live descendant at startup or after authenticated replacement.
+    let root = catalog.local_enrollment_roots.get(&(execution.principal, request.vault))
+        .ok_or(Refusal::Denied)?;
+    let folder = catalog
         .vaults
         .get(&request.vault)
         .and_then(|vault| vault.first_imports.get(&request.collection))
         .filter(|folder| {
-            folder.operator == execution.principal && folder.credential == enrollment.credential
+            folder.operator == execution.principal && folder.credential == *root
         })
         .filter(|folder| {
             request
@@ -383,6 +396,9 @@ impl Broker {
         let Some(provider) = self.configuration.folder.as_ref().map(Arc::clone) else {
             return revoke(&authority, session, RevokeReason::VerificationFailed);
         };
+        let vault = unlock.intent.vault;
+        let managed = self.configuration.managed_directory_reviews.contains_key(&vault)
+            || self.configuration.managed_audit_bindings.contains_key(&vault);
         let task = thread::Builder::new()
             .name("mexasafe-protected-folder-approval".into())
             .spawn(move || {
@@ -464,7 +480,7 @@ impl Broker {
                     folder,
                     programs,
                     launch: unlock.launch,
-                    interactive,
+                    interactive: interactive.for_local_folder(managed),
                     path,
                     ledger_directory,
                 })))

@@ -26,6 +26,8 @@ use super::{
     record::{MAX_SEALED_RECORD, seal_payload},
 };
 
+pub use super::protected_policy::KnownFolder;
+
 mod manifest;
 #[cfg(windows)]
 mod pull;
@@ -761,6 +763,50 @@ pub(crate) fn open_installed_backup(
         directory: directory.to_path_buf(),
         _directories: directories,
     })
+}
+
+/// The folders in a backup copy, authenticated with the custodian. Collection
+/// contents are not read. `scratch` must not exist; the caller removes it.
+pub fn backup_folders(
+    directory: &Path,
+    scratch: &Path,
+    vault: VaultId,
+    custodian: &RecipientKey,
+    expected: Checkpoint,
+) -> Result<Vec<KnownFolder>, Error> {
+    let manifest = read_manifest(directory, vault, expected)?;
+    check_archive(&manifest, vault, custodian)?;
+    let ledger = backup::stage_into(
+        &directory.join(LEDGER),
+        scratch,
+        vault,
+        (custodian, manifest.sealed),
+        manifest.ledger,
+        &RestoreReview::new(expected),
+        |path: &Path| fs::create_dir(path),
+    )
+    .map_err(Error::LedgerBackup)?;
+    let known = ledger.known_folders().map_err(Error::Ledger)?;
+    Ok(manifest
+        .collections
+        .iter()
+        .map(|entry| {
+            let scope = entry.scope;
+            let mut folder = known
+                .iter()
+                .find(|folder| folder.collection == scope.collection)
+                .cloned()
+                .unwrap_or(KnownFolder {
+                    collection: scope.collection,
+                    key_id: scope.key_id,
+                    anchor: [0; 16],
+                    mounted: true,
+                    path: String::new(),
+                });
+            folder.key_id = scope.key_id;
+            folder
+        })
+        .collect())
 }
 
 enum RestoreMode {

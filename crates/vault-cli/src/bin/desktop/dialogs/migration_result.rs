@@ -67,7 +67,7 @@ pub(crate) fn show_migration_result(
         )
     };
     match action as i32 {
-        -1 => Err("Could not display the migration result."),
+        -1 => Err(crate::window::home::tr("Could not display the migration result.", "No se pudo mostrar el resultado de la migración.")),
         OPEN if view.is_ok() => Ok(MigrationResultAction::Open),
         ANOTHER_FOLDER => Ok(MigrationResultAction::AnotherFolder),
         ORIGINALS => Ok(MigrationResultAction::ReviewOriginals),
@@ -91,28 +91,28 @@ unsafe extern "system" fn dialog_proc(
                 let page = &*(lparam as *const ResultPage<'_>);
                 let ready = page.view.is_ok();
                 SetWindowLongPtrW(window, GWLP_USERDATA, isize::from(ready));
-                SetWindowTextW(window, w!("Mexasafe · Folder migration"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Folder migration", "Mexasafe · Migración de carpeta"));
                 let height = if page.inventory.is_empty() { 0 } else { 52 };
                 let note: Vec<_> = page
                     .view
                     .as_ref()
                     .err()
                     .copied()
-                    .unwrap_or("Opening the protected view requires hardware-key approval.")
+                    .unwrap_or(crate::window::home::tr("Opening the protected view requires hardware-key approval.", "Para abrir la vista protegida, confirma el acceso con tu llave de seguridad."))
                     .encode_utf16()
                     .chain([0])
                     .collect();
                 let mut controls = vec![
                     (
                         w!("STATIC"),
-                        w!("Import verified"),
+                        localized_wide!("Import verified", "Importación verificada"),
                         SS_NOPREFIX,
                         HEADING,
                         [14, 10, 165, 26],
                     ),
                     (
                         w!("STATIC"),
-                        w!("Folder migration"),
+                        localized_wide!("Folder migration", "Migración de carpeta"),
                         SS_NOPREFIX,
                         0,
                         [183, 18, 140, 13],
@@ -126,14 +126,14 @@ unsafe extern "system" fn dialog_proc(
                     ),
                     (
                         w!("STATIC"),
-                        w!("Copied to\nencrypted vault"),
+                        localized_wide!("Copied to\nencrypted vault", "Copia en\nbóveda cifrada"),
                         SS_CENTER,
                         0,
                         [14, 71, 118, 19],
                     ),
                     (
                         w!("STATIC"),
-                        w!("Verified"),
+                        localized_wide!("Verified", "Verificado"),
                         SS_CENTER,
                         0,
                         [133, 71, 118, 19],
@@ -141,9 +141,9 @@ unsafe extern "system" fn dialog_proc(
                     (
                         w!("STATIC"),
                         if ready {
-                            w!("Protected view ready")
+                            localized_wide!("Protected view ready", "Vista protegida lista")
                         } else {
-                            w!("Protected view unconfirmed")
+                            localized_wide!("Protected view unconfirmed", "Vista sin confirmar")
                         },
                         SS_CENTER,
                         0,
@@ -165,28 +165,28 @@ unsafe extern "system" fn dialog_proc(
                     ),
                     (
                         w!("STATIC"),
-                        w!("Originals remain outside protection"),
+                        localized_wide!("Originals remain outside protection", "Los originales siguen sin protección"),
                         SS_NOPREFIX,
                         WARNING_TEXT,
                         [47, 118, 305, 14],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Review remaining originals"),
+                        localized_wide!("Review remaining originals", "Revisar originales"),
                         WS_TABSTOP,
                         ORIGINALS,
                         [47, 136, 150, 18],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Close"),
+                        localized_wide!("Close", "Cerrar"),
                         WS_TABSTOP,
                         IDCANCEL,
                         [14, 171 + height, 63, 19],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Protect another folder…"),
+                        localized_wide!("Protect another folder…", "Proteger otra carpeta…"),
                         WS_TABSTOP,
                         ANOTHER_FOLDER,
                         [87, 171 + height, 136, 19],
@@ -194,9 +194,9 @@ unsafe extern "system" fn dialog_proc(
                     (
                         w!("BUTTON"),
                         if ready {
-                            w!("Open in File Explorer")
+                            localized_wide!("Open in File Explorer", "Abrir en el Explorador")
                         } else {
-                            w!("Check access again")
+                            localized_wide!("Check access again", "Volver a validar acceso")
                         },
                         WS_TABSTOP | BS_OWNERDRAW as u32,
                         if ready { OPEN } else { RETRY },
@@ -206,7 +206,7 @@ unsafe extern "system" fn dialog_proc(
                 if ready {
                     controls.push((
                         w!("BUTTON"),
-                        w!("Create shortcut…"),
+                        localized_wide!("Create shortcut…", "Crear acceso directo…"),
                         WS_TABSTOP,
                         SHORTCUT,
                         [87, 194 + height, 120, 19],
@@ -215,7 +215,7 @@ unsafe extern "system" fn dialog_proc(
                 if page.browse_originals {
                     controls.push((
                         w!("BUTTON"),
-                        w!("Browse source in Explorer"),
+                        localized_wide!("Browse source in Explorer", "Ver carpeta de origen"),
                         WS_TABSTOP,
                         BROWSE_ORIGINALS,
                         [210, 136, 160, 18],

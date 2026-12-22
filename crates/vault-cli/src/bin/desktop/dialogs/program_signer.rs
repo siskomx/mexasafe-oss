@@ -19,7 +19,7 @@ use windows_sys::Win32::{
 
 /// The signer of a trusted embedded signature, or `None` (unsigned, catalog-signed or untrusted).
 /// Must match the service's `PinnedApplication::authenticode_signer`.
-pub(super) fn embedded_signer(path: &Path) -> Option<[u8; 32]> {
+pub(super) fn embedded_signer(path: &Path) -> Option<([u8; 32], Option<String>)> {
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -50,7 +50,7 @@ pub(super) fn embedded_signer(path: &Path) -> Option<[u8; 32]> {
     unsafe {
         let trusted = WinVerifyTrustEx(INVALID_HANDLE_VALUE as _, &mut action, &mut data);
         let signer = (trusted == 0 && signature.dwVerifiedSigIndex == 0)
-            .then(|| leaf_digest(&data))
+            .then(|| leaf_identity(&data))
             .flatten();
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrustEx(INVALID_HANDLE_VALUE as _, &mut action, &mut data);
@@ -59,7 +59,7 @@ pub(super) fn embedded_signer(path: &Path) -> Option<[u8; 32]> {
 }
 
 /// The caller holds a successful, still-open WinTrust state.
-unsafe fn leaf_digest(data: &WINTRUST_DATA) -> Option<[u8; 32]> {
+unsafe fn leaf_identity(data: &WINTRUST_DATA) -> Option<([u8; 32], Option<String>)> {
     // SAFETY: provider, signer and certificate pointers borrow from the live state.
     unsafe {
         let provider = WTHelperProvDataFromStateData(data.hWVTStateData);
@@ -76,7 +76,18 @@ unsafe fn leaf_digest(data: &WINTRUST_DATA) -> Option<[u8; 32]> {
             return None;
         }
         let der = std::slice::from_raw_parts(cert.pbCertEncoded, cert.cbCertEncoded as usize);
-        Some(Sha256::digest(der).into())
+        use windows_sys::Win32::Security::Cryptography::{
+            CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+        };
+        let mut name = [0u16; 512];
+        let count = CertGetNameStringW(leaf.pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0,
+            null_mut(), name.as_mut_ptr(), name.len() as u32) as usize;
+        let publisher = (2..name.len()).contains(&count)
+            .then(|| String::from_utf16(&name[..count - 1]).ok())
+            .flatten()
+            .filter(|name| !name.trim().is_empty() && !name.chars().any(|c|
+                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')));
+        Some((Sha256::digest(der).into(), publisher))
     }
 }
 

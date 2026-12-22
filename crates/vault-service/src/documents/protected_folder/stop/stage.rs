@@ -10,17 +10,19 @@ use std::{
         io::{AsHandle, AsRawHandle, FromRawHandle},
     },
     path::{Path, PathBuf},
+    ptr::null,
 };
 
 use sha2::{Digest, Sha256};
 use vault_core::storage::sqlite;
 use windows_sys::Win32::{
-    Foundation::INVALID_HANDLE_VALUE,
+    Foundation::{FILETIME, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, DecryptFileW, FILE_ADD_SUBDIRECTORY,
         FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_ENCRYPTED,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+        SetFileTime,
     },
 };
 use zeroize::Zeroizing;
@@ -223,7 +225,11 @@ impl EncryptedStopStage {
             }
             match target {
                 Target::Directory(_) if metadata.is_dir() => Ok(()),
-                Target::File { length, .. } if metadata.is_file() => {
+                Target::File {
+                    length,
+                    last_write_time,
+                    ..
+                } if metadata.is_file() => {
                     if attrs & FILE_ATTRIBUTE_ENCRYPTED != 0 {
                         let sealed = open_output(&output, false).map_err(convert)?;
                         if !Descriptor::service_owned(&self.owner, FILE_ALL_ACCESS)
@@ -261,11 +267,39 @@ impl EncryptedStopStage {
                     {
                         return Err(DocumentError::ContentMismatch);
                     }
+                    if let Some(time) = last_write_time {
+                        let ticks = time.ticks();
+                        let time = FILETIME {
+                            dwLowDateTime: ticks as u32,
+                            dwHighDateTime: (ticks >> 32) as u32,
+                        };
+                        // SAFETY: the handle has full access and the time is live.
+                        if unsafe {
+                            SetFileTime(file.as_raw_handle(), null(), null(), &time)
+                        } == 0
+                        {
+                            return Err(convert(io::Error::last_os_error()));
+                        }
+                    }
                     file.sync_all().map_err(convert)
                 }
                 _ => Err(DocumentError::InvalidLocation),
             }
         })
+    }
+
+    fn granted_root(&self, recipient: &str) -> io::Result<Descriptor> {
+        Descriptor::parse(&format!(
+            "O:{}D:P(A;OICI;FA;;;{})(A;OICI;FA;;;{recipient})",
+            self.owner, self.owner,
+        ))
+    }
+
+    /// `grant_owner` changes the root last, so this means that every file was
+    /// checked and handed over. The user may have edited them since.
+    pub(crate) fn owner_granted(&self, recipient: &str) -> io::Result<bool> {
+        self.granted_root(recipient)?
+            .matches_file(self.root.as_handle(), FILE_ATTRIBUTE_DIRECTORY)
     }
 
     pub(crate) fn grant_owner(
@@ -311,12 +345,8 @@ impl EncryptedStopStage {
                 .map_err(convert)?;
         }
         current().map_err(convert)?;
-        let inheritable = Descriptor::parse(&format!(
-            "O:{}D:P(A;OICI;FA;;;{})(A;OICI;FA;;;{recipient})",
-            self.owner, self.owner,
-        ))
-        .map_err(convert)?;
-        inheritable
+        self.granted_root(recipient)
+            .map_err(convert)?
             .apply_protected_file_dacl(self.root.as_handle())
             .map_err(convert)
     }

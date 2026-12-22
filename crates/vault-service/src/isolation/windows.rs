@@ -2881,6 +2881,7 @@ fn runtime_profile_digest() -> Result<Option<[u8; 32]>, Error> {
 
 /// Validates `root` as a workspace mount root, then returns the app TEMP directory on it.
 /// The root itself is validated, so a collection's temp folder below it is accepted only here.
+#[allow(clippy::redundant_closure_call)] // Other builds return early inside it.
 fn workspace_temp_directory(root: &str, collection: bool) -> Result<String, Error> {
     let validated = (|| {
         #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]

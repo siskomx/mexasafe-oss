@@ -8,6 +8,9 @@ mod yubico;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod wizard;
 
 #[cfg(windows)]
 mod configure;
@@ -33,6 +36,7 @@ mod payload {
 }
 
 const USAGE: &str = "\
+mexasafe-setup wizard
 mexasafe-setup info
 mexasafe-setup setup [--owner <COMPUTER\\name>] [--signer-sha256 <hex>] [--expected-version <x.y.z>]
                      [--recovery-key <X:\\path> --recovery-package <Y:\\path> [--key-aaguid <hex>]]
@@ -129,7 +133,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     let (command, rest) = args.split_first().ok_or(USAGE)?;
     if command == "maintain" {
-        maintenance::run(rest, std::time::Duration::from_secs(300))?;
+        maintenance::run(rest, maintenance::NO_LIMIT)?;
         println!("Done.");
         return Ok(());
     }
@@ -262,6 +266,9 @@ fn run(args: &[String]) -> Result<(), String> {
             {
                 return Err("--expected-version must look like 1.2.3.".into());
             }
+            if let Some(options) = &configure {
+                configure::check_locations(options)?;
+            }
             setup::run(
                 &setup::Options {
                     owner: map.get("owner").cloned(),
@@ -272,7 +279,9 @@ fn run(args: &[String]) -> Result<(), String> {
             )?;
             println!("Mexasafe is installed and its storage is provisioned.");
             match configure {
-                Some(options) => configure::run(&options),
+                Some(options) => configure::run(&options).map_err(|error| {
+                    format!("{error}\nMexasafe is installed but not configured. Correct the problem and run `mexasafe-setup configure` with the same options, or run the guided setup again.")
+                }),
                 None => {
                     println!("Run configure with recovery paths to add the key, folder and apps.");
                     Ok(())
@@ -390,6 +399,14 @@ fn run(_: &[String]) -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.is_empty() || args[0] == "wizard" {
+        if let Err(error) = wizard::start(&args) {
+            wizard::failure(&error);
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(error) = run(&args) {
         eprintln!("{error}");
         std::process::exit(1);

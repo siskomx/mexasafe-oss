@@ -226,6 +226,31 @@ fn parse_launch<T: AsRef<OsStr>>(arguments: &[T]) -> Result<Option<FolderLaunch>
     }))
 }
 
+// Both alternatives are static UTF-16 strings. Native dialogs may retain
+// the pointer for their entire modal lifetime, including nested callbacks.
+#[cfg(windows)]
+macro_rules! localized_wide {
+    ($english:literal, $spanish:literal) => {
+        if crate::window::home::spanish() {
+            windows_sys::core::w!($spanish)
+        } else {
+            windows_sys::core::w!($english)
+        }
+    };
+}
+
+// Keep interpolated messages checked by the compiler in both languages.
+#[cfg(windows)]
+macro_rules! localized_format {
+    ($english:literal, $spanish:literal $(, $value:expr)* $(,)?) => {
+        if crate::window::home::spanish() {
+            format!($spanish $(, $value)*)
+        } else {
+            format!($english $(, $value)*)
+        }
+    };
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 #[path = "desktop/appearance.rs"]
@@ -284,6 +309,11 @@ fn main() -> ExitCode {
                 Some(vault) => window::backup_copies::scheduled(VaultId(vault)),
                 None => ExitCode::FAILURE,
             }
+        }
+        Ok(false) if arguments.len() == 1 && matches!(arguments[0].to_str(),
+            Some("--setup-en" | "--setup-es" | "--restore-en" | "--restore-es")) => {
+            let mode = arguments[0].to_string_lossy();
+            window::guided(mode.ends_with("-es"), mode.starts_with("--restore"))
         }
         Ok(false) => match parse_startup(&arguments) {
             Ok(startup) => window::run(startup),

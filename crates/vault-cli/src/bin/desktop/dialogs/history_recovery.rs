@@ -130,7 +130,7 @@ fn show(owner: HWND, page: Page) -> Result<i32, &'static str> {
         )
     } as i32;
     if result == -1 {
-        Err("Could not display the vault history or recovery screen.")
+        Err(crate::window::home::tr("Could not display the vault history or recovery screen.", "No se pudo mostrar el historial o la pantalla de recuperación."))
     } else {
         Ok(result)
     }
@@ -165,7 +165,7 @@ fn build_page(window: HWND, page: &Page) -> bool {
             [210, 174, 160, 23],
         )
     };
-    let close = button(w!("Close"), IDCANCEL, [14, 176, 73, 19], true);
+    let close = button(localized_wide!("Close", "Cerrar"), IDCANCEL, [14, 176, 73, 19], true);
     let locked_icon = |y| {
         (
             w!("STATIC"),
@@ -178,7 +178,7 @@ fn build_page(window: HWND, page: &Page) -> bool {
     let locked_label = |y| {
         (
             w!("STATIC"),
-            w!("Vault locked"),
+            localized_wide!("Vault locked", "Bóveda bloqueada"),
             SS_NOPREFIX,
             VAULT_LOCKED,
             [43, y, 313, 17],
@@ -187,33 +187,34 @@ fn build_page(window: HWND, page: &Page) -> bool {
     match page {
         Page::History(history, purge) => {
             let rule = wide_text(&match history.minimum_revisions {
+                Some(minimum) if crate::window::home::spanish() => format!("Conservar al menos {minimum} versiones de la carpeta"),
                 Some(minimum) => format!("Keep at least {minimum} folder revisions"),
-                None => "Keep all retained history".into(),
+                None => crate::window::home::tr("Keep all retained history", "Conservar todo el historial").into(),
             });
             let range = wide_text(&format!(
-                "Retained folder revisions  {}–{}",
+                "{}  {}–{}", crate::window::home::tr("Retained folder revisions", "Versiones conservadas"),
                 history.oldest, history.current
             ));
             let can_purge = history.permissions.purge_history && purge.is_some();
             let can_restore = can_restore_collection(history);
             let purge_note = match (history.permissions.purge_history, purge) {
-                (false, _) => w!("Purge permission required"),
-                (true, None) => w!("The current rule keeps this range"),
-                (true, Some(_)) => w!("Hardware approval required"),
+                (false, _) => localized_wide!("Purge permission required", "Se requiere permiso para borrar"),
+                (true, None) => localized_wide!("The current rule keeps this range", "La regla conserva este intervalo"),
+                (true, Some(_)) => localized_wide!("Hardware approval required", "Requiere aprobación con llave"),
             };
             let restore_note = if can_restore {
-                w!("Hardware approval required")
+                localized_wide!("Hardware approval required", "Requiere aprobación con llave")
             } else if history.permissions.restore_collection {
-                w!("Restore unavailable for this range")
+                localized_wide!("Restore unavailable for this range", "Intervalo no recuperable")
             } else {
-                w!("Folder restore permission required")
+                localized_wide!("Ask your admin for folder restore access", "Pide permiso para restaurar al admin.")
             };
             build_controls(
                 window,
                 &[
                     (
                         w!("STATIC"),
-                        w!("History and retention"),
+                        localized_wide!("History and retention", "Historial y conservación"),
                         SS_NOPREFIX,
                         TITLE,
                         [14, 9, 356, 25],
@@ -222,52 +223,52 @@ fn build_page(window: HWND, page: &Page) -> bool {
                     label(range.as_ptr(), 14, 56, 356),
                     card(74, 88),
                     button(
-                        w!("Change retention"),
+                        localized_wide!("Change retention", "Cambiar conservación"),
                         CHANGE,
                         [21, 81, 142, 20],
                         history.permissions.change_retention,
                     ),
                     label(
                         if history.permissions.change_retention {
-                            w!("Hardware approval required")
+                            localized_wide!("Hardware approval required", "Requiere aprobación con llave")
                         } else {
-                            w!("Retention permission required")
+                            localized_wide!("Retention permission required", "Se requiere permiso para cambiar")
                         },
                         174,
                         85,
                         185,
                     ),
                     button(
-                        w!("Request history purge"),
+                        localized_wide!("Request history purge", "Solicitar borrado de historial"),
                         PURGE,
                         [21, 111, 142, 20],
                         can_purge,
                     ),
                     label(purge_note, 174, 115, 185),
                     button(
-                        w!("Restore folder"),
+                        localized_wide!("Restore folder", "Restaurar carpeta"),
                         RESTORE_COLLECTION,
                         [21, 137, 142, 20],
                         can_restore,
                     ),
                     label(restore_note, 174, 141, 185),
                     close,
-                    primary(w!("Open version history"), HISTORY),
+                    primary(localized_wide!("Open version history", "Ver versiones"), HISTORY),
                 ],
             )
         }
         Page::Restored(seconds) => {
             let time = wide_text(
                 &activity_time(*seconds)
-                    .map(|time| format!("Recorded in vault activity at {time} (UTC)."))
-                    .unwrap_or_else(|| "Recorded in vault activity.".into()),
+                    .map(|time| format!("{} {time} (UTC).", crate::window::home::tr("Recorded in vault activity at", "Registro de actividad de la bóveda")))
+                    .unwrap_or_else(|| crate::window::home::tr("Recorded in vault activity.", "Se registró en la actividad de la bóveda.").into()),
             );
             build_controls(
                 window,
                 &[
                     (
                         w!("STATIC"),
-                        w!("Recovery complete"),
+                        localized_wide!("Recovery complete", "Recuperación completa"),
                         SS_NOPREFIX,
                         TITLE,
                         [14, 9, 356, 25],
@@ -275,23 +276,23 @@ fn build_page(window: HWND, page: &Page) -> bool {
                     card(45, 47),
                     (
                         w!("STATIC"),
-                        w!("Encrypted vault restored"),
+                        localized_wide!("Encrypted vault restored", "Bóveda cifrada restaurada"),
                         SS_NOPREFIX,
                         VERIFIED,
                         [23, 50, 337, 17],
                     ),
                     label(time.as_ptr(), 23, 73, 337),
                     card(100, 46),
-                    label(w!("Protected access requires verification"), 23, 107, 337),
+                    label(localized_wide!("Protected access requires verification", "El acceso protegido requiere verificación"), 23, 107, 337),
                     label(
-                        w!("Use a current security key to unlock file names."),
+                        localized_wide!("Use a current security key to unlock file names.", "Usa una llave vigente para desbloquear los nombres de los archivos."),
                         23,
                         125,
                         337,
                     ),
                     close,
-                    button(w!("Replace a lost key"), REPLACE, [93, 176, 110, 19], true),
-                    primary(w!("Verify to unlock"), VERIFY),
+                    button(localized_wide!("Replace a lost key", "Reemplazar llave"), REPLACE, [93, 176, 110, 19], true),
+                    primary(localized_wide!("Verify to unlock", "Verificar para desbloquear"), VERIFY),
                 ],
             )
         }
@@ -300,7 +301,7 @@ fn build_page(window: HWND, page: &Page) -> bool {
             &[
                 (
                     w!("STATIC"),
-                    w!("Replacement complete"),
+                    localized_wide!("Replacement complete", "Reemplazo completo"),
                     SS_NOPREFIX,
                     TITLE,
                     [14, 9, 356, 25],
@@ -308,7 +309,7 @@ fn build_page(window: HWND, page: &Page) -> bool {
                 card(43, 26),
                 (
                     w!("STATIC"),
-                    w!("✓   New key set up"),
+                    localized_wide!("✓   New key set up", "✓   Llave nueva registrada"),
                     SS_NOPREFIX,
                     KEY_ENROLLED,
                     [24, 48, 332, 17],
@@ -316,7 +317,7 @@ fn build_page(window: HWND, page: &Page) -> bool {
                 card(74, 26),
                 (
                     w!("STATIC"),
-                    w!("✓   Lost key blocked"),
+                    localized_wide!("✓   Lost key blocked", "✓   Llave perdida bloqueada"),
                     SS_NOPREFIX,
                     KEY_REVOKED,
                     [24, 79, 332, 17],
@@ -324,30 +325,30 @@ fn build_page(window: HWND, page: &Page) -> bool {
                 card(105, 26),
                 locked_icon(108),
                 locked_label(110),
-                label(w!("Verify again with the new key to unlock."), 14, 140, 356),
+                label(localized_wide!("Verify again with the new key to unlock.", "Verifica con la nueva llave para desbloquear."), 14, 140, 356),
                 label(
-                    w!("Use the affected Windows account to continue."),
+                    localized_wide!("Use the affected Windows account to continue.", "Continúa con la cuenta de Windows afectada."),
                     14,
                     154,
                     356,
                 ),
-                primary(w!("Verify with new key"), VERIFY),
+                primary(localized_wide!("Verify with new key", "Verificar con la nueva llave"), VERIFY),
             ],
         ),
         Page::RecoveryIssue(issue) => {
             let (heading, guidance, detail, action, cancel) = match issue {
                 RecoveryIssue::PackageRejected(reason) => (
-                    w!("Recovery package could not be verified"),
-                    w!("Choose a matching package and its separate unlock key."),
+                    localized_wide!("Recovery package could not be verified", "No se pudo verificar el paquete de recuperación"),
+                    localized_wide!("Choose a matching package and its separate unlock key.", "Elige el paquete correspondiente y su clave de desbloqueo."),
                     reason.map(wide_text),
-                    w!("Choose another package"),
-                    button(w!("Cancel"), IDCANCEL, [14, 176, 73, 19], true),
+                    localized_wide!("Choose another package", "Elegir otro paquete"),
+                    button(localized_wide!("Cancel", "Cancelar"), IDCANCEL, [14, 176, 73, 19], true),
                 ),
                 RecoveryIssue::ReplacementInterrupted => (
-                    w!("Key replacement interrupted"),
-                    w!("Resume recovery before opening the vault."),
+                    localized_wide!("Key replacement interrupted", "Reemplazo de llave interrumpido"),
+                    localized_wide!("Resume recovery before opening the vault.", "Reanuda la recuperación antes de abrir la bóveda."),
                     None,
-                    w!("Resume recovery"),
+                    localized_wide!("Resume recovery", "Reanudar recuperación"),
                     close,
                 ),
             };
@@ -370,13 +371,13 @@ fn build_page(window: HWND, page: &Page) -> bool {
             &[
                 (
                     w!("STATIC"),
-                    w!("Lost your only security key?"),
+                    localized_wide!("Lost your only security key?", "¿Perdiste tu única llave?"),
                     SS_NOPREFIX,
                     TITLE,
                     [14, 9, 356, 25],
                 ),
                 label(
-                    w!("Start with the offline recovery package and its separate unlock key."),
+                    localized_wide!("Start with the offline recovery package and its separate unlock key.", "Usa el paquete de recuperación sin conexión y la clave separada."),
                     14,
                     43,
                     356,
@@ -384,25 +385,26 @@ fn build_page(window: HWND, page: &Page) -> bool {
                 card(63, 35),
                 locked_icon(71),
                 locked_label(73),
-                button(w!("Cancel"), IDCANCEL, [14, 176, 73, 19], true),
-                primary(w!("Choose recovery package"), REPLACE),
+                button(localized_wide!("Cancel", "Cancelar"), IDCANCEL, [14, 176, 73, 19], true),
+                primary(localized_wide!("Choose recovery package", "Elegir paquete de recuperación"), REPLACE),
             ],
         ),
         Page::ReviewReplacement(scope, already_locked) => {
-            let vault = wide_text(&format!(
+            let vault = wide_text(&localized_format!(
                 "Vault  {:032x}",
+                "Bóveda  {:032x}",
                 u128::from_be_bytes(scope.vault.0)
             ));
-            let lost = wide_text(&format!("Key ID  {:032x}", u128::from_be_bytes(scope.lost)));
+            let lost = wide_text(&localized_format!("Key ID  {:032x}", "ID de llave  {:032x}", u128::from_be_bytes(scope.lost)));
             build_controls(
                 window,
                 &[
                     (
                         w!("STATIC"),
                         if *already_locked {
-                            w!("Resume key replacement")
+                            localized_wide!("Resume key replacement", "Reanudar reemplazo de llave")
                         } else {
-                            w!("Replace lost security key")
+                            localized_wide!("Replace lost security key", "Reemplazar llave perdida")
                         },
                         SS_NOPREFIX,
                         TITLE,
@@ -413,9 +415,9 @@ fn build_page(window: HWND, page: &Page) -> bool {
                     (
                         w!("STATIC"),
                         if *already_locked {
-                            w!("Lost key already blocked")
+                            localized_wide!("Lost key already blocked", "Llave perdida ya bloqueada")
                         } else {
-                            w!("Lost key · Block")
+                            localized_wide!("Lost key · Block", "Llave perdida · Bloquear")
                         },
                         SS_NOPREFIX,
                         OLD_KEY,
@@ -425,35 +427,33 @@ fn build_page(window: HWND, page: &Page) -> bool {
                     card(102, 27),
                     (
                         w!("STATIC"),
-                        w!("New security key · Set up"),
+                        localized_wide!("New security key · Set up", "Llave nueva · Registrar"),
                         SS_NOPREFIX,
                         NEW_KEY,
                         [23, 107, 337, 17],
                     ),
                     label(
                         if *already_locked {
-                            w!("The lost key stays blocked during recovery.")
+                            localized_wide!("The lost key stays blocked during recovery.", "La llave perdida sigue bloqueada durante la recuperación.")
                         } else {
-                            w!(
-                                "After the recovery package is checked, the lost key is blocked even if the new key setup stops."
-                            )
+                            localized_wide!("After the recovery package is checked, the lost key is blocked even if the new key setup stops.", "Al validar el paquete se bloquea la llave perdida, aunque el registro se interrumpa.")
                         },
                         14,
                         139,
                         356,
                     ),
                     label(
-                        w!("File access requires fresh verification with the new key."),
+                        localized_wide!("File access requires fresh verification with the new key.", "Para abrir archivos debes verificar de nuevo con la nueva llave."),
                         14,
                         154,
                         356,
                     ),
-                    button(w!("Cancel"), IDCANCEL, [14, 176, 73, 19], true),
+                    button(localized_wide!("Cancel", "Cancelar"), IDCANCEL, [14, 176, 73, 19], true),
                     primary(
                         if *already_locked {
-                            w!("Verify package and continue")
+                            localized_wide!("Verify package and continue", "Verificar paquete y continuar")
                         } else {
-                            w!("Verify and block lost key")
+                            localized_wide!("Verify and block lost key", "Verificar y bloquear llave")
                         },
                         REPLACE,
                     ),
@@ -481,13 +481,13 @@ unsafe extern "system" fn dialog_proc(
                 SetWindowTextW(
                     window,
                     match page {
-                        Page::History(..) => w!("Mexasafe · History and retention"),
-                        Page::Restored(_) => w!("Mexasafe · Recovery complete"),
+                        Page::History(..) => localized_wide!("Mexasafe · History and retention", "Mexasafe · Historial y conservación"),
+                        Page::Restored(_) => localized_wide!("Mexasafe · Recovery complete", "Mexasafe · Recuperación completa"),
                         Page::Replacement
                         | Page::RecoveryIssue(_)
                         | Page::StartRecovery
                         | Page::ReviewReplacement(..) => {
-                            w!("Mexasafe · Lost-key recovery")
+                            localized_wide!("Mexasafe · Lost-key recovery", "Mexasafe · Recuperar llave perdida")
                         }
                     },
                 );

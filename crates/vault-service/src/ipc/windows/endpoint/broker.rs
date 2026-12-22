@@ -40,6 +40,7 @@ pub(crate) enum ReplyFrame {
     Profiles(Box<[u8; broker::profiles::REPLY_BYTES]>),
     HandoffProfiles(Box<[u8; broker::profiles::HANDOFF_REPLY_BYTES]>),
     InventoryReport(Box<[u8; broker::inventory::REPORT_REPLY_BYTES]>),
+    HistoryContents(Box<[u8; broker::protected_history::CONTENT_BYTES]>),
     ProtectedHistory(Box<[u8; broker::protected_history::MAX_REPLY_BYTES]>),
     ProtectedPolicy(Box<[u8; broker::protected_policy::REPLY_BYTES]>),
     ProtectedSession([u8; broker::protected_session::REPLY_BYTES]),
@@ -64,6 +65,7 @@ impl ReplyFrame {
             Self::Profiles(bytes) => bytes.as_slice(),
             Self::HandoffProfiles(bytes) => bytes.as_slice(),
             Self::InventoryReport(bytes) => bytes.as_slice(),
+            Self::HistoryContents(bytes) => bytes.as_slice(),
             Self::ProtectedHistory(bytes) => bytes.as_slice(),
             Self::ProtectedPolicy(bytes) => bytes.as_slice(),
             Self::ProtectedSession(bytes) => bytes,
@@ -329,6 +331,9 @@ pub(crate) fn denied(command: Command<'_>) -> ReplyFrame {
         }
         Command::ProtectedHistory { id, request } => {
             use broker::protected_history::Action;
+            if matches!(request.action, Action::Browse { .. }) {
+                return ReplyFrame::HistoryContents(broker::protected_history::encode_contents(id, Err(Refusal::Denied)));
+            }
             if matches!(request.action, Action::List { .. }) {
                 return ReplyFrame::ProtectedHistory(Box::new(
                     broker::protected_history::encode_page(id, Err(Refusal::Denied)),

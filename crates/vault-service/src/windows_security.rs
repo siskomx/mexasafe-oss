@@ -21,7 +21,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        INVALID_HANDLE_VALUE, LocalFree, NO_ERROR, RtlNtStatusToDosError,
+        ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE, LocalFree, NO_ERROR, RtlNtStatusToDosError,
         STATUS_OBJECT_NAME_COLLISION, STATUS_SUCCESS,
     },
     Security::{
@@ -52,13 +52,14 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         CreateDirectoryW, DELETE, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE,
-        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO, FILE_NAME_NORMALIZED,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
-        FileDispositionInfo, FileIdInfo, GetDiskFreeSpaceExW, GetDriveTypeW,
-        GetFileInformationByHandleEx, GetFinalPathNameByHandleW, SetFileInformationByHandle,
-        VOLUME_NAME_NT,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
+        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileAttributeTagInfo, FileDispositionInfo, FileDispositionInfoEx, FileIdInfo,
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, SetFileInformationByHandle, VOLUME_NAME_NT,
     },
     System::{
         IO::IO_STATUS_BLOCK,
@@ -262,6 +263,32 @@ pub(crate) fn pin_workspace_mount_directory(
 }
 
 pub(crate) fn mark_for_deletion(file: &File) -> io::Result<()> {
+    match mark_writable_for_deletion(file) {
+        // Windows refuses a read-only file or folder unless told to ignore the
+        // attribute. Volumes without the extended class never get here for a
+        // writable file.
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            let disposition = FILE_DISPOSITION_INFO_EX {
+                Flags: FILE_DISPOSITION_FLAG_DELETE
+                    | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            };
+            // SAFETY: the live file handle has DELETE access and the sized
+            // input is valid throughout the call.
+            let marked = unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileDispositionInfoEx,
+                    (&disposition as *const FILE_DISPOSITION_INFO_EX).cast(),
+                    size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+                )
+            };
+            if marked == 0 { Err(error) } else { Ok(()) }
+        }
+        result => result,
+    }
+}
+
+fn mark_writable_for_deletion(file: &File) -> io::Result<()> {
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the live file handle has DELETE access and the sized input
     // is valid throughout the call, even if the file has been renamed.
@@ -373,6 +400,16 @@ impl PinnedApplication {
 
     /// Verify the embedded Authenticode signature and return the trusted leaf pin.
     pub(crate) fn authenticode_signer(&self) -> io::Result<Option<[u8; 32]>> {
+        self.verified_signer(false)
+    }
+
+    /// New program grants require an identifiable publisher from the pinned leaf.
+    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
+    pub(crate) fn program_grant_signer(&self) -> io::Result<Option<[u8; 32]>> {
+        self.verified_signer(true)
+    }
+
+    fn verified_signer(&self, require_name: bool) -> io::Result<Option<[u8; 32]>> {
         let path = wide_local_path(&self.path)?;
         let mut file = WINTRUST_FILE_INFO {
             cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -404,7 +441,7 @@ impl PinnedApplication {
         let (signer, closed) = unsafe {
             let trusted = WinVerifyTrustEx(INVALID_HANDLE_VALUE, &mut action, &mut data) == 0;
             let signer = if trusted && signature.dwVerifiedSigIndex == 0 {
-                authenticode_leaf_sha256(&data)
+                authenticode_leaf_sha256(&data, require_name)
             } else {
                 None
             };
@@ -462,7 +499,7 @@ impl PinnedApplication {
 }
 
 /// The caller must hold a successful, still-open WinTrust verification state.
-unsafe fn authenticode_leaf_sha256(data: &WINTRUST_DATA) -> Option<[u8; 32]> {
+unsafe fn authenticode_leaf_sha256(data: &WINTRUST_DATA, require_name: bool) -> Option<[u8; 32]> {
     if data.hWVTStateData.is_null() {
         return None;
     }
@@ -481,6 +518,18 @@ unsafe fn authenticode_leaf_sha256(data: &WINTRUST_DATA) -> Option<[u8; 32]> {
         let cert = leaf.pCert.as_ref()?;
         if cert.pbCertEncoded.is_null() || !(1..=65_536).contains(&cert.cbCertEncoded) {
             return None;
+        }
+        if require_name {
+            use windows_sys::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
+            let mut name = [0u16; 512];
+            let n = CertGetNameStringW(leaf.pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0,
+                null_mut(), name.as_mut_ptr(), name.len() as u32) as usize;
+            if !(2..name.len()).contains(&n) { return None; }
+            let name = String::from_utf16(&name[..n - 1]).ok()?;
+            if name.trim().is_empty() || name.chars().any(|c|
+                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+                return None;
+            }
         }
         let der = std::slice::from_raw_parts(cert.pbCertEncoded, cert.cbCertEncoded as usize);
         Some(Sha256::digest(der).into())
@@ -1198,6 +1247,55 @@ mod tests {
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_ALL_ACCESS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+
+    #[test]
+    fn deletion_removes_read_only_originals_but_not_a_filled_folder() {
+        use std::{
+            fs::{self, OpenOptions},
+            os::windows::fs::OpenOptionsExt,
+            process::Command,
+        };
+        use windows_sys::Win32::{
+            Foundation::{ERROR_DIR_NOT_EMPTY, GENERIC_READ},
+            Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ},
+        };
+
+        let root = std::env::temp_dir().join(format!(
+            "Mexasafe-ReadOnly-{:032x}",
+            u128::from_be_bytes(crate::documents::fresh_id().unwrap())
+        ));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("invoice.txt");
+        fs::write(&file, b"fixture").unwrap();
+        for path in [&file, &root] {
+            let status = Command::new("attrib").arg("+R").arg(path).status().unwrap();
+            assert!(status.success());
+        }
+        // The same access the conversion holds on each original.
+        let open = |path| {
+            OpenOptions::new()
+                .access_mode(GENERIC_READ | DELETE)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+        };
+        let folder = open(&root);
+        // The read-only override must not weaken the unexpected-entry check.
+        let refused = mark_for_deletion(&folder).unwrap_err().raw_os_error();
+        assert!(
+            [ERROR_DIR_NOT_EMPTY, ERROR_ACCESS_DENIED]
+                .map(|code| Some(code as i32))
+                .contains(&refused)
+        );
+        let original = open(&file);
+        mark_for_deletion(&original).unwrap();
+        drop(original);
+        assert!(!file.exists());
+        mark_for_deletion(&folder).unwrap();
+        drop(folder);
+        assert!(!root.exists());
+    }
 
     #[test]
     #[ignore = "requires native Windows and a fixed local application and temporary directory"]

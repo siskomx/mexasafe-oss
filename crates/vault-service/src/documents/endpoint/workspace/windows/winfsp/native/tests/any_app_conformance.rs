@@ -285,7 +285,6 @@ fn process_family_reads(dokany: bool, children: bool) {
             .fixture_job(handle.as_handle(), &program)
             .unwrap()
     });
-    let user = service_user_sid().unwrap();
     let mount_path = scratch.0.join("mount");
     let run = |path: &Path| {
         if children {
@@ -770,7 +769,10 @@ fn large_original_above_four_gib(dokany: bool) {
         drop(primary);
         let (length, version) = stored_length(state);
         saved = version;
-        expect(length == SIZE && version != INITIAL, "saved length mismatch")
+        expect(
+            length == SIZE && version != INITIAL,
+            "saved length mismatch",
+        )
     })
     .unwrap();
     old_authority

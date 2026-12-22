@@ -6,6 +6,24 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        let source = "../../packaging/windows/CommonControls.manifest";
+        let out_dir = std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR");
+        let manifest = std::path::PathBuf::from(out_dir).join("CommonControls.manifest");
+        std::fs::copy(source, &manifest).expect("copy the Common Controls manifest");
+        println!("cargo:rerun-if-changed={source}");
+        // Setup runs elevated from the download folder. Load its imported DLLs
+        // from System32 only, never from beside the program.
+        println!("cargo:rustc-link-arg-bin=mexasafe-setup=/DEPENDENTLOADFLAG:0x800");
+        println!("cargo:rustc-link-arg-bin=mexasafe-setup=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=mexasafe-setup=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
+
     println!("cargo:rerun-if-env-changed=MEXASAFE_SETUP_PAYLOAD");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let mut source = String::from("pub static PAYLOAD: &[(&str, &[u8])] = &[\n");

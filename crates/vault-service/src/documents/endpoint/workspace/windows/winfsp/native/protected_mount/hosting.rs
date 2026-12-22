@@ -42,10 +42,8 @@ impl ProtectedMount {
         caller: crate::sessions::ExecutionIdentity,
         path: &str,
     ) -> Result<ResourceId, DocumentError> {
-        let mut mount = self
-            ._state
-            .try_lock()
-            .map_err(|_| vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount = super::lock_briefly(&self._state)
+            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) || mount.stop_hold {
             return Err(DocumentError::InvalidLocation);
@@ -66,10 +64,8 @@ impl ProtectedMount {
     }
 
     pub(crate) fn hosted_source(&self) -> Result<MountedShare, DocumentError> {
-        let mut mounted = self
-            ._state
-            .try_lock()
-            .map_err(|_| DocumentError::SaveBusy)?;
+        let mut mounted = super::lock_briefly(&self._state)
+            .ok_or(DocumentError::SaveBusy)?;
         let authority = mounted.authority.clone();
         let execution = mounted.execution;
         let (target, store) = mounted.folder.mounted_store();
@@ -159,7 +155,7 @@ impl MountedShare {
     ) -> Result<HostedSnapshot, DocumentError> {
         self.current(authority)?;
         let mount = self.mount.upgrade().ok_or(DocumentError::InvalidLocation)?;
-        let mut mount = mount.try_lock().map_err(|_| DocumentError::SaveBusy)?;
+        let mut mount = super::lock_briefly(&mount).ok_or(DocumentError::SaveBusy)?;
         if mount.stop_hold {
             return Err(DocumentError::SaveBusy);
         }
@@ -202,7 +198,7 @@ impl MountedShare {
             .map_err(DocumentError::Authority)?;
         self.current(authority)?;
         let mount = self.mount.upgrade().ok_or(DocumentError::InvalidLocation)?;
-        let mut mount = mount.try_lock().map_err(|_| DocumentError::SaveBusy)?;
+        let mut mount = super::lock_briefly(&mount).ok_or(DocumentError::SaveBusy)?;
         if mount.stop_hold
             || mount.nodes.values().any(|node| {
                 node.path.as_deref().is_some_and(|path| {

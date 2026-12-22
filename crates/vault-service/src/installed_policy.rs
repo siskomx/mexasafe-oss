@@ -7006,4 +7006,27 @@ mod tests {
         let out_of_order = sample.replacen("enrollment", "grant", 1);
         assert!(decode(out_of_order.as_bytes(), 4).is_none());
     }
+
+    /// `mexasafe-setup restore` writes this file's two policies (its test
+    /// compares them): the staging one, then the one it promotes.
+    #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+    #[test]
+    fn a_restore_of_three_folders_parses() {
+        let text = include_str!("../fixtures/restored-folders.policy").replace("\r\n", "\n");
+        let (staging, promoted) = text.split_once("=====\n").unwrap();
+        let vault = VaultId([4; 16]);
+        let staging = decode(staging.as_bytes(), 16).expect("staging policy");
+        let paths = &staging.vaults[&vault];
+        assert_eq!(paths.collections.len(), 3);
+        assert_eq!(paths.restore.as_ref().unwrap().collection_keys.len(), 3);
+        let promoted = decode(promoted.as_bytes(), 16).expect("promoted policy");
+        let paths = &promoted.vaults[&vault];
+        let restored = paths.restored.as_ref().unwrap();
+        assert_eq!(promoted.protected_folder_mounts.len(), 2);
+        for (collection, store) in &paths.collections {
+            let scope = paths.first_imports[collection].collection;
+            let directory = crate::auth::ledger::vault_backup::collection_path(&restored.root, scope);
+            assert_eq!(*store, directory.join("vault.db"));
+        }
+    }
 }

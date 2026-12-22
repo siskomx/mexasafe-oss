@@ -176,6 +176,7 @@ pub fn decode_initial_offer(bytes: &[u8]) -> Result<InitialOffer<'_>, Error> {
         | document_change::DELETE
         | document_change::RESTORE_DELETED
         | document_change::APPROVE_COLLECTION_SAVE
+        | document_change::COPY_COLLECTION
         | document_change::RESTORE_COLLECTION
         | document_change::APPROVE_PROTECTED_PROGRAMS
         | document_change::PROTECT_FOLDER

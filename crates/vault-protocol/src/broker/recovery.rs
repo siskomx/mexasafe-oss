@@ -23,6 +23,39 @@ const REPLACEMENT_INTERRUPTED: u8 = 138;
 const UNSUPPORTED_KEY_API: u8 = 222;
 const CONFIRMED_REVOCATION: u8 = 1;
 
+/// Find a recovery file that setup recorded, perhaps on another PC. Drive
+/// letters change, so look for the same path on the drive of `beside` (a file
+/// kept with it), then as recorded, then on exactly one other drive.
+pub fn locate_file(
+    recorded: &str,
+    beside: Option<&str>,
+    exists: impl Fn(&str) -> bool,
+) -> Result<String, &'static str> {
+    let drive = |path: &str| {
+        let bytes = path.as_bytes();
+        (bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":\\")
+            .then(|| char::from(bytes[0]))
+    };
+    drive(recorded).ok_or("The recorded path is not on a local drive.")?;
+    let on = |drive: char| format!("{drive}{}", &recorded[1..]);
+    if let Some(path) = beside.and_then(drive).map(on).filter(|path| exists(path)) {
+        return Ok(path);
+    }
+    if exists(recorded) {
+        return Ok(recorded.to_owned());
+    }
+    let mut found = ('C'..='Z').map(on).filter(|path| exists(path));
+    match (found.next(), found.next()) {
+        (Some(path), None) => Ok(path),
+        (None, _) => Err(
+            "This recovery file is not on any drive. Plug in your recovery drive and the drive with the recovery packages.",
+        ),
+        _ => Err(
+            "More than one drive has this recovery file. Leave only the drives for this backup plugged in.",
+        ),
+    }
+}
+
 pub const PACKAGE_BYTES: usize = 80;
 pub const UNLOCK_BYTES: usize = 32;
 pub const MAX_REQUEST_BYTES: usize = wire::HEADER + 16 + 16 + 1 + PACKAGE_BYTES + UNLOCK_BYTES;
@@ -223,6 +256,35 @@ pub fn decode_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_files_are_found_under_a_new_drive_letter() {
+        let on = |present: &'static [&'static str]| move |path: &str| present.contains(&path);
+        let key = "E:\\u.key";
+        let check = Some("F:\\check.txt");
+        assert_eq!(
+            locate_file(key, None, on(&["E:\\u.key"])).unwrap(),
+            "E:\\u.key"
+        );
+        assert_eq!(
+            locate_file(key, None, on(&["F:\\u.key"])).unwrap(),
+            "F:\\u.key"
+        );
+        // Another drive now has the old letter: the check file's drive wins.
+        let both = on(&["E:\\u.key", "F:\\u.key"]);
+        assert_eq!(locate_file(key, check, both).unwrap(), "F:\\u.key");
+        assert!(locate_file(key, None, on(&["F:\\u.key", "G:\\u.key"])).is_err());
+        assert!(locate_file(key, check, on(&[])).is_err());
+        for invalid in [
+            "",
+            "u.key",
+            "E:u.key",
+            "\\\\host\\share\\u.key",
+            "\u{e9}:\\u.key",
+        ] {
+            assert!(locate_file(invalid, None, |_| true).is_err(), "{invalid}");
+        }
+    }
     use crate::broker::{Command, decode_command};
 
     #[test]

@@ -218,6 +218,12 @@ pub fn uninstall(approved: [u8; 32]) -> Result<Cleanup> {
     }
     key.flush();
 
+    remove_program_files(&program_files)
+}
+
+/// Move the installed release out of place, then delete it now or at restart.
+pub(crate) fn remove_program_files(program_files: &str) -> Result<Cleanup> {
+    let destination = format!("{program_files}\\Mexasafe");
     let stage = format!("{program_files}\\Mexasafe.uninstall.{}", win::new_guid()?);
     win::create_directory(&stage, PRIVATE_DACL)?;
     let moved = win::move_directory(&destination, &format!("{stage}\\retired"));

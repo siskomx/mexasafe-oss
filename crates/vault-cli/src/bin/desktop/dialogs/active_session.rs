@@ -60,7 +60,7 @@ pub(crate) fn show_active_session(
     let overview = Overview {
         file: file
             .as_ref()
-            .map_or(w!("Protected file"), |name| name.as_ptr()),
+            .map_or(localized_wide!("Protected file", "Archivo protegido"), |name| name.as_ptr()),
         active: &active,
     };
     let template = EntryDialogTemplate::new(382, 152);
@@ -173,14 +173,14 @@ fn build(window: HWND, file: *const u16) -> bool {
         ),
         (
             w!("STATIC"),
-            w!("Protected session active"),
+            localized_wide!("Protected session active", "Sesión protegida activa"),
             0,
             HEADING,
             [76, 20, 290, 27],
         ),
         (
             w!("STATIC"),
-            w!("✓ Security key verified for this session"),
+            localized_wide!("✓ Security key verified for this session", "✓ Llave verificada para esta sesión"),
             0,
             KEY_STATUS,
             [20, 55, 330, 18],
@@ -202,28 +202,28 @@ fn build(window: HWND, file: *const u16) -> bool {
         ),
         (
             w!("STATIC"),
-            w!("Authorized"),
+            localized_wide!("Authorized", "Autorizado"),
             SS_CENTER | SS_CENTERIMAGE,
             AUTHORIZED,
             [295, 84, 65, 19],
         ),
         (
             w!("BUTTON"),
-            w!("Lock now"),
+            localized_wide!("Lock now", "Bloquear ahora"),
             WS_TABSTOP | BS_OWNERDRAW as u32,
             LOCK_NOW,
             [15, 123, 112, 19],
         ),
         (
             w!("BUTTON"),
-            w!("Open vault"),
+            localized_wide!("Open vault", "Abrir bóveda"),
             WS_TABSTOP,
             OPEN_VAULT,
             [139, 123, 94, 19],
         ),
         (
             w!("BUTTON"),
-            w!("Close"),
+            localized_wide!("Close", "Cerrar"),
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
             IDCANCEL,
             [298, 123, 69, 19],
@@ -234,7 +234,7 @@ fn build(window: HWND, file: *const u16) -> bool {
     }
     // SAFETY: The fonts and child controls belong to the dialog's live UI thread.
     unsafe {
-        SetWindowTextW(window, w!("Mexasafe · Protected session"));
+        SetWindowTextW(window, localized_wide!("Mexasafe · Protected session", "Mexasafe · Sesión protegida"));
         SendMessageW(
             GetDlgItem(window, HEADING),
             WM_SETFONT,

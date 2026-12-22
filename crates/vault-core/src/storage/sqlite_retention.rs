@@ -36,6 +36,14 @@ pub struct RetentionRule {
     pub minimum_revisions: Option<NonZeroU64>,
 }
 
+impl RetentionRule {
+    /// The owner approved keeping all history. The untouched default has no
+    /// minimum either, but nobody asked for that.
+    pub fn keeps_all(&self) -> bool {
+        self.revision != 0 && self.minimum_revisions.is_none()
+    }
+}
+
 pub(super) fn initialize_rule(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(&format!(
         "CREATE TABLE history_rule (

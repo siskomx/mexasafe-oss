@@ -10,7 +10,7 @@ use vault_protocol::{
         recovery::State,
     },
 };
-use windows_sys::{Win32::Foundation::HWND, core::w};
+use windows_sys::Win32::Foundation::HWND;
 
 use super::dialogs::{
     IdentifierPrompt, OfflineFiles, RecoveryIssue, action_cards, enter_identifier, select_offline,
@@ -18,7 +18,7 @@ use super::dialogs::{
     show_recovery_start, show_replacement_review, task_button, task_dialog,
 };
 
-const TITLE: *const u16 = w!("Mexasafe · Lost-key recovery");
+fn title() -> *const u16 { localized_wide!("Mexasafe · Lost-key recovery", "Mexasafe · Recuperar llave perdida") }
 const REPLACE: i32 = 1330;
 const CHECK: i32 = 1331;
 const RESTORE: i32 = 1334;
@@ -103,31 +103,25 @@ pub(super) fn pending_restore(entries: &[Entry]) -> Option<u64> {
 pub(super) fn choose(window: HWND) -> Result<Option<Choice>, &'static str> {
     let choice = action_cards(
         window,
-        w!("Mexasafe · Recovery options"),
-        w!("Recovery options"),
-        "The vault stays locked during recovery. Choose what you need to do.",
+        localized_wide!("Mexasafe · Recovery options", "Mexasafe · Recuperación"),
+        localized_wide!("Recovery options", "Opciones de recuperación"),
+        crate::window::home::tr("The vault stays locked during recovery. Choose what you need to do.", "La bóveda seguirá bloqueada durante la recuperación. Elige una opción."),
         &[
             task_button(
                 REPLACE,
-                w!(
-                    "Replace a lost security key\nUse your offline recovery package and separate unlock key."
-                ),
+                localized_wide!("Replace a lost security key\nUse your offline recovery package and separate unlock key.", "Reemplazar una llave perdida\nUsa el paquete de recuperación sin conexión y la clave de desbloqueo separada."),
             ),
             task_button(
                 CHECK,
-                w!(
-                    "Check key replacement status\nSee how a key replacement is going, or continue one that stopped."
-                ),
+                localized_wide!("Check key replacement status\nSee how a key replacement is going, or continue one that stopped.", "Consultar el reemplazo de llave\nRevisa el avance o continúa un reemplazo interrumpido."),
             ),
             task_button(
                 RESTORE,
-                w!("Recover from a verified backup\nSee the steps for restoring on a clean PC."),
+                localized_wide!("Recover from a verified backup\nSee the steps for restoring on a clean PC.", "Recuperar un respaldo verificado\nConsulta cómo restaurar en un equipo limpio."),
             ),
             task_button(
                 SET_UP,
-                w!(
-                    "Set up recovery on this PC\nCreate the offline recovery package and separate unlock key. First setup only."
-                ),
+                localized_wide!("Set up recovery on this PC\nCreate the offline recovery package and separate unlock key. First setup only.", "Configurar recuperación en este equipo\nCrea el paquete sin conexión y la clave por separado. Solo para la primera instalación."),
             ),
         ],
     )?;
@@ -144,7 +138,7 @@ pub(super) fn choose(window: HWND) -> Result<Option<Choice>, &'static str> {
             };
             let files = plan_recovery_files(&setup, &key, &package)?;
             if Path::new(&files.unlock_key).exists() || Path::new(&files.package).exists() {
-                return Err("A recovery file already exists there. Choose empty folders.");
+                return Err(crate::window::home::tr("A recovery file already exists there. Choose empty folders.", "Ya existe un archivo de recuperación. Elige carpetas vacías."));
             }
             Some(Choice::SetUp(files))
         }
@@ -167,7 +161,7 @@ pub(super) fn prepare(
     vault: Option<VaultId>,
     replace: bool,
 ) -> Result<Option<Action>, &'static str> {
-    let vault = vault.ok_or("Enter the vault ID before opening lost-key recovery.")?;
+    let vault = vault.ok_or(crate::window::home::tr("Enter the vault ID before opening lost-key recovery.", "Ingresa el identificador de la bóveda antes de recuperar la llave."))?;
     if !replace {
         return Ok(enter_identifier(window, IdentifierPrompt::LostCredential)?
             .map(|lost| Action::Inspect(Scope { vault, lost })));
@@ -178,9 +172,24 @@ pub(super) fn prepare(
     let Some(files) = select_offline(window)? else {
         return Ok(None);
     };
-    let Some(lost) = enter_identifier(window, IdentifierPrompt::LostCredential)? else {
-        return Ok(None);
+    let lost = if let Some(id) = files.key_hint(vault.0) {
+        let options = [
+            format!("{}   {:032x}", crate::window::home::tr("Review the ID on the recovery drive", "Revisar el ID de la unidad de recuperación"), u128::from_be_bytes(id)),
+            crate::window::home::tr("Enter a different key ID", "Ingresar otro ID de llave").to_owned(),
+        ];
+        match super::dialogs::choose_option(window,
+            localized_wide!("Which key was lost?", "¿Qué llave perdiste?"),
+            localized_wide!("Confirm the ID before blocking the lost key.", "Confirma el ID antes de bloquear la llave perdida."),
+            &options, None)?
+        {
+            Some(0) => Some(id),
+            Some(1) => enter_identifier(window, IdentifierPrompt::LostCredential)?,
+            _ => None,
+        }
+    } else {
+        enter_identifier(window, IdentifierPrompt::LostCredential)?
     };
+    let Some(lost) = lost else { return Ok(None) };
     review_replacement(window, Scope { vault, lost }, files, false)
 }
 
@@ -236,39 +245,39 @@ pub(super) fn show_result(
                 .then_some(Action::VerifyReplacement(scope.vault, record)));
         }
         Ok(State::Replaced) => (
-            w!("Replacement complete"),
-            "New key set up\nLost key blocked\nVault locked\n\nCheck key replacement status to continue with the new key.",
+            localized_wide!("Replacement complete", "Reemplazo completo"),
+            crate::window::home::tr("New key set up\nLost key blocked\nVault locked\n\nCheck key replacement status to continue with the new key.", "Llave nueva registrada\nLlave perdida bloqueada\nBóveda bloqueada\n\nConsulta el reemplazo para continuar con la nueva llave."),
             true,
         ),
         Ok(State::Unrevoked) => (
-            w!("Lost key not blocked"),
-            "Mexasafe found no record that this key was blocked.",
+            localized_wide!("Lost key not blocked", "Llave perdida sin bloquear"),
+            crate::window::home::tr("Mexasafe found no record that this key was blocked.", "No hay registro de bloqueo de esta llave."),
             false,
         ),
         Ok(State::Declined) => (
-            w!("Replacement declined"),
-            "The lost key is still blocked. Check key replacement status before trying again.",
+            localized_wide!("Replacement declined", "Reemplazo rechazado"),
+            crate::window::home::tr("The lost key is still blocked. Check key replacement status before trying again.", "La llave perdida sigue bloqueada. Consulta el reemplazo antes de reintentar."),
             true,
         ),
         Ok(State::Failed) => (
-            w!("Recovery failed"),
-            "Check key replacement status before trying again. The lost key can stay blocked from an earlier attempt.",
+            localized_wide!("Recovery failed", "Error de recuperación"),
+            crate::window::home::tr("Check key replacement status before trying again. The lost key can stay blocked from an earlier attempt.", "Consulta el reemplazo antes de reintentar. La llave perdida podría seguir bloqueada por un intento anterior."),
             true,
         ),
         Ok(State::UnsupportedKeyApi) => (
-            w!("Windows security-key support is unavailable"),
-            "This attempt stopped before the lost key was blocked. Turn Windows security-key support back on, then try again. You can check key replacement status now.",
+            localized_wide!("Windows security-key support is unavailable", "Windows no tiene disponible el soporte de llaves de seguridad"),
+            crate::window::home::tr("This attempt stopped before the lost key was blocked. Turn Windows security-key support back on, then try again. You can check key replacement status now.", "El intento se detuvo antes del bloqueo. Activa el soporte de llaves de seguridad en Windows y vuelve a intentarlo. Ya puedes consultar el reemplazo."),
             true,
         ),
         Ok(State::Unconfirmed | State::Pending(_)) => (
-            w!("Recovery result unconfirmed"),
-            "Check key replacement status before trying again.",
+            localized_wide!("Recovery result unconfirmed", "Resultado de recuperación sin confirmar"),
+            crate::window::home::tr("Check key replacement status before trying again.", "Consulta el reemplazo antes de reintentar."),
             true,
         ),
     };
-    let check_button = [task_button(CHECK, w!("Check key replacement status"))];
+    let check_button = [task_button(CHECK, localized_wide!("Check key replacement status", "Consultar reemplazo de llave"))];
     let actions = if check { &check_button[..] } else { &[] };
-    let selected = task_dialog(window, TITLE, heading, content, actions, true)?;
+    let selected = task_dialog(window, title(), heading, content, actions, true)?;
     Ok((selected == CHECK).then_some(Action::Inspect(scope)))
 }
 

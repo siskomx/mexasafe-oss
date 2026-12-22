@@ -125,9 +125,16 @@ impl Recovery<'_> {
         expires: u64,
     ) -> Result<Outcome, Error> {
         let execution = caller.execution();
-        let interactive =
-            InteractiveSession::observe(execution.windows_session).map_err(Error::Interactive)?;
-        if security_key_api_version() < MIN_SECURITY_KEY_API_VERSION {
+        // The service account cannot necessarily query the owner's WTS session.
+        // Retain the authenticated caller for the initial and subsequent checks.
+        let interactive = InteractiveSession::observe_operator(caller).map_err(Error::Interactive)?;
+        #[cfg(test)]
+        let fixture = crate::host::installed::replacement_fixture();
+        #[cfg(test)]
+        let native_prompt = fixture.is_none();
+        #[cfg(not(test))]
+        let native_prompt = true;
+        if native_prompt && security_key_api_version() < MIN_SECURITY_KEY_API_VERSION {
             return Err(Error::UnsupportedKeyApi);
         }
         let mut sources = self
@@ -194,6 +201,22 @@ impl Recovery<'_> {
             vault_label: sources.registration.label(),
             rp_id: sources.registration.rp_id(),
         };
+        #[cfg(test)]
+        if let Some(device) = fixture {
+            // The same package, authorization, transaction and fresh unlock are
+            // required. Only the disposable authenticator supplies the new proof.
+            let mut device = device.lock().map_err(|_| Error::UnsupportedKeyApi)?;
+            let (replacement, proof) = device
+                .prepare_replacement(&sources.ledger.folder_first_fixture_seed(), &offer)
+                .ok_or(Error::UnsupportedKeyApi)?;
+            if !current() || Instant::now() >= deadline {
+                return Ok(Outcome::Declined);
+            }
+            sources.ledger.replace_authorized(authority, attempt, execution, scope, &package, proof)
+                .map_err(|error| Error::AfterLock(ReplacementError::Ledger(error)))?;
+            *device = replacement;
+            return Ok(Outcome::Replaced);
+        }
         let Some(confirmation) = self
             .prompt
             .confirm(

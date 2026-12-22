@@ -87,7 +87,37 @@ pub(super) struct OfflineFiles {
     unlock: PathBuf,
 }
 
+// Treat recovery media as an untrusted hint. Only a version 2 record
+// matching the selected vault and unlock file can offer a key identifier.
+fn check_key_hint(text: &str, vault: [u8; 16], unlock: &Path) -> Option<[u8; 16]> {
+    let mut rows = text.lines();
+    if rows.next()? != "MexasafeBackupCheck\t2"
+        || nonzero_id(rows.next()?.strip_prefix("vault\t")?)? != vault
+        || !rows.next()?.starts_with("custodian\t")
+    { return None; }
+    let recovery: Vec<_> = rows.next()?.split('\t').collect();
+    let ["recovery", _, _, _, _, key] = recovery.as_slice() else { return None };
+    if !unlock.to_str()?.eq_ignore_ascii_case(key) || !rows.next()?.starts_with("scope\t") {
+        return None;
+    }
+    let ids: Vec<_> = rows.next()?.split('\t').collect();
+    let ["ids", lost, _, _, _] = ids.as_slice() else { return None };
+    if rows.next().is_some() { return None; }
+    nonzero_id(lost)
+}
+
 impl OfflineFiles {
+    pub(super) fn key_hint(&self, vault: [u8; 16]) -> Option<[u8; 16]> {
+        use std::io::Read;
+        let root = self.unlock.ancestors().find(|path| path.parent().is_none())?;
+        let check = root.join("Mexasafe-backup-check.txt");
+        if !check.symlink_metadata().ok()?.is_file() { return None; }
+        let mut text = String::new();
+        std::fs::File::open(check).ok()?.take(65537).read_to_string(&mut text).ok()?;
+        if text.len() > 65536 { return None; }
+        check_key_hint(&text, vault, &self.unlock)
+    }
+
     pub(super) fn read(&self) -> Result<OfflineMaterial, &'static str> {
         Ok(OfflineMaterial {
             package: read_package(&self.package)?,
@@ -97,54 +127,62 @@ impl OfflineFiles {
 }
 
 pub(super) fn select_source(window: HWND) -> Result<Option<String>, &'static str> {
-    select_folder(window, w!("Select the original source folder"))
+    select_folder(window, PCWSTR(localized_wide!("Select the original source folder", "Selecciona la carpeta de origen")))
 }
 
 pub(super) fn select_folder_to_protect(window: HWND) -> Result<Option<String>, &'static str> {
-    select_folder(window, w!("Choose the folder to protect"))
+    select_folder(window, PCWSTR(localized_wide!("Choose the folder to protect", "Elige la carpeta que quieres proteger")))
 }
 
 fn select_folder(window: HWND, title: PCWSTR) -> Result<Option<String>, &'static str> {
     match pick(window, title, true)? {
-        Some(path) if drive_root(&path) => Err("Choose a folder, not a whole drive."),
+        Some(path) if drive_root(&path) => Err(crate::window::home::tr("Choose a folder, not a whole drive.", "Elige una carpeta en vez de la unidad completa.")),
         path => Ok(path),
     }
+}
+
+pub(super) fn search_history(window: HWND) -> Result<Option<String>, &'static str> {
+    enter_text(window, EntryPrompt::HistorySearch)
 }
 
 pub(super) fn enter_protected_file(window: HWND) -> Result<Option<String>, &'static str> {
     enter_text(window, EntryPrompt::ProtectedFile)
 }
 
-const APPS_AND_INSTALLERS: COMDLG_FILTERSPEC = COMDLG_FILTERSPEC {
-    pszName: w!("Windows apps and installers (*.exe; *.msi)"),
-    pszSpec: w!("*.exe;*.msi"),
-};
-const PROGRAMS: COMDLG_FILTERSPEC = COMDLG_FILTERSPEC {
-    pszName: w!("Programs (*.exe)"),
-    pszSpec: w!("*.exe"),
-};
+fn apps_and_installers() -> COMDLG_FILTERSPEC {
+    COMDLG_FILTERSPEC {
+        pszName: PCWSTR(localized_wide!("Windows apps and installers (*.exe; *.msi)", "Aplicaciones e instaladores (*.exe; *.msi)")),
+        pszSpec: w!("*.exe;*.msi"),
+    }
+}
+fn programs() -> COMDLG_FILTERSPEC {
+    COMDLG_FILTERSPEC {
+        pszName: PCWSTR(localized_wide!("Programs (*.exe)", "Programas (*.exe)")),
+        pszSpec: w!("*.exe"),
+    }
+}
 
 pub(super) fn select_allowed_program(window: HWND) -> Result<Option<(String, [u8; 32])>, &'static str> {
     const INSTALLED: i32 = 1615;
     const BROWSE: i32 = 1616;
     let choice = action_cards(
         window,
-        wide_static!("Mexasafe · Allowed programs"),
-        wide_static!("Which program?"),
+        localized_wide!("Mexasafe · Allowed programs", "Mexasafe · Programas permitidos"),
+        localized_wide!("Which program?", "¿Qué programa?"),
         "",
         &[
-            task_button(INSTALLED, wide_static!("Choose an installed app")),
-            task_button(BROWSE, wide_static!("Browse for the program (.exe)")),
+            task_button(INSTALLED, localized_wide!("Choose an installed app", "Elegir una aplicación instalada")),
+            task_button(BROWSE, localized_wide!("Browse for the program (.exe)", "Buscar el programa (.exe)")),
         ],
     )?;
     let path = match choice {
         INSTALLED => installed_apps::choose(window)?,
         BROWSE => pick_paths(
             window,
-            w!("Choose the program"),
+            PCWSTR(localized_wide!("Choose the program", "Elige el programa")),
             false,
             false,
-            Some(PROGRAMS),
+            Some(programs()),
             None,
         )?
         .and_then(|paths| paths.into_iter().next()),
@@ -154,9 +192,60 @@ pub(super) fn select_allowed_program(window: HWND) -> Result<Option<(String, [u8
         return Ok(None);
     };
     // The service admits only programs with a trusted embedded signature.
-    let signer = program_signer::embedded_signer(Path::new(&path))
-        .ok_or("This program has no trusted digital signature, so Mexasafe cannot allow it.")?;
-    Ok(Some((path, signer)))
+    let (signer, publisher) = program_signer::embedded_signer(Path::new(&path))
+        .ok_or(crate::window::home::tr(
+            "This program has no trusted digital signature, so Mexasafe cannot allow it.",
+            "Este programa no tiene una firma digital de confianza. Mexasafe no puede permitirlo."))?;
+    Ok(review_program(window, &path, publisher.as_deref())?.then_some((path, signer)))
+}
+
+// Display the name from the same certificate as the policy pin. File
+// descriptions and icons are visual hints only. Approval stays in the broker.
+fn review_program(window: HWND, path: &str, publisher: Option<&str>) -> Result<bool, &'static str> {
+    use crate::window::home::tr;
+    use windows_sys::Win32::UI::{
+        Controls::TDF_USE_HICON_MAIN, Shell::ExtractIconExW, WindowsAndMessaging::DestroyIcon,
+    };
+    let publisher = publisher.filter(|name| !name.trim().is_empty()).ok_or(tr(
+        "Publisher unavailable. Choose a signed copy from the software vendor.",
+        "No se identificó al editor. Elige una copia firmada por el proveedor."))?;
+    let content: Vec<_> = format!("{}   {publisher}\n\n{path}\n\n{}",
+        tr("Certificate publisher", "Editor del certificado"),
+        tr("Check the publisher and location before requesting key approval.",
+           "Verifica el editor y la ruta antes de solicitar aprobación con tu llave."))
+        .encode_utf16().chain([0]).collect();
+    let button = task_button(101, localized_wide!("Request approval", "Solicitar aprobación"));
+    let file: Vec<_> = path.encode_utf16().chain([0]).collect();
+    let mut icon = null_mut();
+    // SAFETY: buffers live through this modal call. The extracted icon is
+    // owned here and is released after Windows finishes using it.
+    unsafe {
+        ExtractIconExW(file.as_ptr(), 0, &mut icon, null_mut(), 1);
+        let mut dialog = TASKDIALOGCONFIG {
+            cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+            hwndParent: window,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
+            dwCommonButtons: TDCBF_CANCEL_BUTTON,
+            pszWindowTitle: wide_static!("Mexasafe"),
+            pszMainInstruction: localized_wide!("Allow this program?", "¿Permitir este programa?"),
+            pszContent: content.as_ptr(),
+            cButtons: 1,
+            pButtons: &button,
+            nDefaultButton: IDCANCEL,
+            ..Default::default()
+        };
+        if !icon.is_null() {
+            dialog.dwFlags |= TDF_USE_HICON_MAIN;
+            dialog.Anonymous1 = TASKDIALOGCONFIG_0 { hMainIcon: icon };
+        }
+        let mut choice = 0;
+        let result = TaskDialogIndirect(&dialog, &mut choice, null_mut(), null_mut());
+        if !icon.is_null() { DestroyIcon(icon); }
+        if result < 0 {
+            return Err(tr("Could not display the program.", "No se pudo mostrar el programa."));
+        }
+        Ok(choice == 101)
+    }
 }
 
 pub(super) fn select_protected_file(window: HWND, folder: &Path) -> Result<Option<String>, &'static str> {
@@ -164,7 +253,7 @@ pub(super) fn select_protected_file(window: HWND, folder: &Path) -> Result<Optio
     // not open the selection to validate it.
     let Some(selected) = pick_paths(
         window,
-        w!("Choose a file in the protected folder"),
+        PCWSTR(localized_wide!("Choose a file in the protected folder", "Elige un archivo de la carpeta protegida")),
         false,
         false,
         None,
@@ -178,7 +267,7 @@ pub(super) fn select_protected_file(window: HWND, folder: &Path) -> Result<Optio
         .ok()
         .and_then(Path::to_str)
         .filter(|path| EntryPrompt::ProtectedFile.accepts(path))
-        .ok_or("Choose a file within the unlocked protected folder.")?;
+        .ok_or(crate::window::home::tr("Choose a file within the unlocked protected folder.", "Elige un archivo dentro de la carpeta protegida desbloqueada."))?;
     Ok(Some(relative.to_owned()))
 }
 
@@ -191,7 +280,7 @@ pub(super) fn enter_new_file_name(window: HWND) -> Result<Option<Zeroizing<Strin
 }
 
 pub(super) fn select_import_source(window: HWND) -> Result<Option<String>, &'static str> {
-    pick(window, w!("Select the original file"), false)
+    pick(window, PCWSTR(localized_wide!("Select the original file", "Elige el archivo original")), false)
 }
 
 pub(super) fn choose_app_for_review(window: HWND) -> Result<Option<(Mode, String)>, &'static str> {
@@ -199,12 +288,12 @@ pub(super) fn choose_app_for_review(window: HWND) -> Result<Option<(Mode, String
     const EDIT: i32 = 1611;
     let choice = task_dialog(
         window,
-        wide_static!("Mexasafe · Approved apps"),
-        wide_static!("Prepare an app approval request"),
-        "Choose the access to request, then select the app.",
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+        localized_wide!("Prepare an app approval request", "Preparar una solicitud de autorización"),
+        crate::window::home::tr("Choose the access to request, then select the app.", "Elige los permisos que necesitas y selecciona la aplicación."),
         &[
-            task_button(VIEW, wide_static!("View only")),
-            task_button(EDIT, wide_static!("View and edit")),
+            task_button(VIEW, localized_wide!("View only", "Solo lectura")),
+            task_button(EDIT, localized_wide!("View and edit", "Ver y editar")),
         ],
         false,
     )?;
@@ -217,22 +306,22 @@ pub(super) fn choose_app_for_review(window: HWND) -> Result<Option<(Mode, String
     const BROWSE: i32 = 1614;
     let choice = action_cards(
         window,
-        wide_static!("Mexasafe · Approved apps"),
-        wide_static!("Where is the app?"),
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+        localized_wide!("Where is the app?", "¿Dónde está la aplicación?"),
         "",
         &[
-            task_button(INSTALLED, wide_static!("Choose an installed app")),
-            task_button(BROWSE, wide_static!("Browse for an .exe or .msi")),
+            task_button(INSTALLED, localized_wide!("Choose an installed app", "Elegir una aplicación instalada")),
+            task_button(BROWSE, localized_wide!("Browse for an .exe or .msi", "Buscar un archivo .exe o .msi")),
         ],
     )?;
     let path = match choice {
         INSTALLED => installed_apps::choose(window)?,
         BROWSE => pick_paths(
             window,
-            w!("Select a Windows app or installer"),
+            PCWSTR(localized_wide!("Select a Windows app or installer", "Elige una aplicación o instalador de Windows")),
             false,
             false,
-            Some(APPS_AND_INSTALLERS),
+            Some(apps_and_installers()),
             None,
         )?
         .and_then(|paths| paths.into_iter().next()),
@@ -243,15 +332,16 @@ pub(super) fn choose_app_for_review(window: HWND) -> Result<Option<(Mode, String
 
 pub(super) fn review_app_draft(window: HWND, draft: &str) -> Result<bool, &'static str> {
     const COPY: i32 = 1612;
-    let content = format!(
-        "{draft}\n\nGive this draft to your vault administrator. The administrator verifies the installed app, checks compatibility and isolation, and assigns the protected folder scope before enabling access."
+    let content = localized_format!(
+        "{draft}\n\nGive this draft to your vault administrator. The administrator verifies the installed app, checks compatibility and isolation, and assigns the protected folder scope before enabling access.",
+        "{draft}\n\nEntrega esta solicitud al administrador de la bóveda. Antes de dar acceso, verificará la aplicación instalada, su compatibilidad y aislamiento, y asignará las carpetas protegidas permitidas."
     );
     action_cards(
         window,
-        wide_static!("Mexasafe · Approved apps"),
-        wide_static!("Review approval request"),
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+        localized_wide!("Review approval request", "Revisar solicitud de autorización"),
         &content,
-        &[task_button(COPY, wide_static!("Copy request"))],
+        &[task_button(COPY, localized_wide!("Copy request", "Copiar solicitud"))],
     )
     .map(|choice| choice == COPY)
 }
@@ -264,8 +354,8 @@ pub(super) fn confirm_folder_app_review(
     use vault_protocol::broker::app_review::Kind;
     const SUBMIT: i32 = 1620;
     let access = match candidate.mode {
-        Mode::View => "View only",
-        Mode::Edit => "View and edit",
+        Mode::View => crate::window::home::tr("View only", "Solo lectura"),
+        Mode::Edit => crate::window::home::tr("View and edit", "Ver y editar"),
     };
     let digest: String = candidate
         .digest
@@ -274,31 +364,33 @@ pub(super) fn confirm_folder_app_review(
         .collect();
     let material = match candidate.kind {
         Kind::Executable => {
-            "The administrator verifies the installed executable and any required helpers."
+            crate::window::home::tr("The administrator verifies the installed executable and any required helpers.", "El administrador verifica el programa instalado y sus componentes auxiliares.")
         }
         Kind::Installer => {
-            "The installer is submitted for review. The administrator verifies the resulting installed executable and any required helpers."
+            crate::window::home::tr("The installer is submitted for review. The administrator verifies the resulting installed executable and any required helpers.", "El instalador se envía a revisión. El administrador verifica el programa instalado y sus componentes auxiliares.")
         }
     };
     let folder = match folder_label {
-        Some(label) => format!("Protected folder: {label}"),
-        None => format!(
+        Some(label) => localized_format!("Protected folder: {label}", "Carpeta protegida: {label}"),
+        None => localized_format!(
             "Folder ID: {:032x}",
+            "ID de carpeta: {:032x}",
             u128::from_be_bytes(candidate.collection)
         ),
     };
-    let detail = format!(
+    let detail = localized_format!(
         "{}\nRequested access: {access}\n{folder}\nSHA-256: {digest}\n\n{material}",
+        "{}\nAcceso solicitado: {access}\n{folder}\nSHA-256: {digest}\n\n{material}",
         candidate.name,
     );
     action_cards(
         window,
-        wide_static!("Mexasafe · Approved apps"),
-        wide_static!("Review app approval request"),
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+        localized_wide!("Review app approval request", "Revisar solicitud de autorización"),
         &detail,
         &[task_button(
             SUBMIT,
-            wide_static!("Send for administrator review"),
+            localized_wide!("Send for administrator review", "Enviar al administrador para revisión"),
         )],
     )
     .map(|choice| choice == SUBMIT)
@@ -326,44 +418,46 @@ pub(super) fn show_folder_app_reviews(
     let mut rows = String::new();
     for entry in entries {
         let access = match entry.candidate.mode {
-            Mode::View => "View only",
-            Mode::Edit => "View and edit",
+            Mode::View => crate::window::home::tr("View only", "Solo lectura"),
+            Mode::Edit => crate::window::home::tr("View and edit", "Ver y editar"),
         };
         let state = match entry.state {
-            State::Pending => "Awaiting administrator review",
-            State::Declined => "Declined",
-            State::Approved => "Approved. Publication unconfirmed.",
-            State::Published => "Published",
+            State::Pending => crate::window::home::tr("Awaiting administrator review", "Pendiente de revisión"),
+            State::Declined => crate::window::home::tr("Declined", "Rechazada"),
+            State::Approved => crate::window::home::tr("Approved. Publication unconfirmed.", "Autorizada. Publicación sin confirmar."),
+            State::Published => crate::window::home::tr("Published", "Publicada"),
         };
         let _ = writeln!(rows, "{} · {access}\n{state}", entry.candidate.name);
         if let Some(label) = labels.get(&entry.candidate.collection) {
-            let _ = writeln!(rows, "Protected folder: {label}");
+            let _ = writeln!(rows, "{}  {label}", crate::window::home::tr("Protected folder", "Carpeta protegida"));
         }
         let _ = writeln!(
             rows,
-            "Folder ID: {:032x}\nTicket: {:032x}\n",
+            "{}  {:032x}\n{}  {:032x}\n",
+            crate::window::home::tr("Folder ID", "ID de carpeta"),
             u128::from_be_bytes(entry.candidate.collection),
+            crate::window::home::tr("Ticket", "Solicitud"),
             u128::from_be_bytes(entry.ticket.0),
         );
     }
     if rows.is_empty() {
         rows.push_str(if collection.is_some() {
-            "There are no approval requests for this protected folder on this page."
+            crate::window::home::tr("There are no approval requests for this protected folder on this page.", "Esta página no tiene solicitudes para esta carpeta protegida.")
         } else {
-            "There are no approval requests on this page."
+            crate::window::home::tr("There are no approval requests on this page.", "No hay solicitudes en esta página.")
         });
     }
-    let mut actions = vec![task_button(REFRESH, wide_static!("Refresh requests"))];
+    let mut actions = vec![task_button(REFRESH, localized_wide!("Refresh requests", "Actualizar solicitudes"))];
     if !entries.is_empty() {
-        actions.push(task_button(COPY, wide_static!("Copy request details")));
+        actions.push(task_button(COPY, localized_wide!("Copy request details", "Copiar detalles")));
     }
     if next.is_some() {
-        actions.push(task_button(MORE, wide_static!("More requests…")));
+        actions.push(task_button(MORE, localized_wide!("More requests…", "Más solicitudes…")));
     }
     match action_cards(
         window,
-        wide_static!("Mexasafe · Approved apps"),
-        wide_static!("App approval requests"),
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+        localized_wide!("App approval requests", "Solicitudes de autorización"),
         rows.trim_end(),
         &actions,
     )? {
@@ -384,10 +478,8 @@ pub(super) fn show_folder_app_reviews(
                     .collect();
                 let Some(index) = choose_option(
                     window,
-                    wide_static!("Choose the request to copy"),
-                    wide_static!(
-                        "Your administrator can paste these details into the review window."
-                    ),
+                    localized_wide!("Choose the request to copy", "Elige la solicitud para copiar"),
+                    localized_wide!("Your administrator can paste these details into the review window.", "El administrador puede pegar los detalles en la ventana de revisión."),
                     &captions,
                     None,
                 )?
@@ -428,7 +520,7 @@ pub(super) fn show_folder_app_reviews(
 }
 
 pub(super) fn select_export_destination(window: HWND) -> Result<Option<String>, &'static str> {
-    let Some(folder) = pick(window, w!("Choose the export folder"), true)? else {
+    let Some(folder) = pick(window, PCWSTR(localized_wide!("Choose the export folder", "Elige la carpeta de exportación")), true)? else {
         return Ok(None);
     };
     let Some(name) = enter_text(window, EntryPrompt::ExportFileName)? else {
@@ -436,7 +528,7 @@ pub(super) fn select_export_destination(window: HWND) -> Result<Option<String>, 
     };
     let path = format!("{folder}\\{name}");
     if vault_protocol::broker::export::destination_name(&path).is_none() {
-        return Err("This path cannot be used for export. Choose a different folder or filename.");
+        return Err(crate::window::home::tr("This path cannot be used for export. Choose a different folder or filename.", "Esta ruta no permite exportar. Elige otra carpeta o cambia el nombre del archivo."));
     }
     Ok(Some(path))
 }
@@ -452,7 +544,7 @@ pub(super) fn select_import_copies(
 ) -> Result<Option<Vec<Zeroizing<String>>>, &'static str> {
     pick_paths(
         window,
-        w!("Select files to copy into the vault"),
+        PCWSTR(localized_wide!("Select files to copy into the vault", "Elige los archivos que quieres copiar a la bóveda")),
         false,
         true,
         None,
@@ -549,11 +641,12 @@ fn folder_with_finds_a_nested_recovery_file() {
 
 pub(super) fn select_offline(window: HWND) -> Result<Option<OfflineFiles>, &'static str> {
     // Open each picker on the folder that holds the file, or on its partner's folder.
-    let package_drive = drive_with(super::recovery::PACKAGE_FILE);
+    let package_drive = drive_with(super::recovery::PACKAGE_FILE)
+        .or_else(|| drive_with("Mexasafe.mxrec"));
     let unlock_drive = drive_with(super::recovery::UNLOCK_KEY_FILE);
     let Some(package) = pick_paths(
         window,
-        w!("Choose your recovery package (Mexasafe-recovery-package.bin)"),
+        PCWSTR(localized_wide!("Choose your recovery package (Mexasafe-recovery-package.bin)", "Elige el paquete de recuperación (Mexasafe-recovery-package.bin)")),
         false,
         false,
         None,
@@ -567,7 +660,7 @@ pub(super) fn select_offline(window: HWND) -> Result<Option<OfflineFiles>, &'sta
     };
     let Some(unlock) = pick_paths(
         window,
-        w!("Choose your recovery unlock key (Mexasafe-recovery-unlock.key)"),
+        PCWSTR(localized_wide!("Choose your recovery unlock key (Mexasafe-recovery-unlock.key)", "Elige la clave de recuperación (Mexasafe-recovery-unlock.key)")),
         false,
         false,
         None,
@@ -585,16 +678,27 @@ pub(super) fn select_offline(window: HWND) -> Result<Option<OfflineFiles>, &'sta
     }))
 }
 
+#[test]
+fn recovery_hint_requires_matching_vault_and_unlock_file() {
+    let text = format!("MexasafeBackupCheck\t2\nvault\t{}\ncustodian\tdata\nrecovery\tp\tr\tg\tpackage\tE:\\key\nscope\ts\nids\t{}\tf\td\ta\n",
+        "01".repeat(16), "02".repeat(16));
+    let path = Path::new(r"E:\key");
+    assert_eq!(check_key_hint(&text, [1; 16], path), Some([2; 16]));
+    assert_eq!(check_key_hint(&text, [3; 16], path), None);
+    assert_eq!(check_key_hint(&text, [1; 16], Path::new(r"E:\other")), None);
+    assert_eq!(check_key_hint(&(text + "ids\tother\n"), [1; 16], path), None);
+}
+
 /// Setup program, unlock key folder and recovery package folder, in that order.
 pub(super) fn select_recovery_setup(
     window: HWND,
 ) -> Result<Option<(String, String, String)>, &'static str> {
     let Some(setup) = pick_paths(
         window,
-        w!("Select mexasafe-setup.exe from the release you installed"),
+        PCWSTR(localized_wide!("Select mexasafe-setup.exe from the release you installed", "Selecciona mexasafe-setup.exe de la versión instalada")),
         false,
         false,
-        Some(APPS_AND_INSTALLERS),
+        Some(apps_and_installers()),
         None,
     )?
     .and_then(|paths| paths.into_iter().next()) else {
@@ -602,7 +706,7 @@ pub(super) fn select_recovery_setup(
     };
     let Some(key) = pick(
         window,
-        w!("Choose a drive or folder for the recovery unlock key"),
+        PCWSTR(localized_wide!("Choose a drive or folder for the recovery unlock key", "Elige una unidad o carpeta para la clave de desbloqueo de recuperación")),
         true,
     )?
     else {
@@ -610,7 +714,7 @@ pub(super) fn select_recovery_setup(
     };
     let Some(package) = pick(
         window,
-        w!("Choose a folder on a different drive for the recovery package"),
+        PCWSTR(localized_wide!("Choose a folder on a different drive for the recovery package", "Elige otra unidad para guardar el paquete de recuperación")),
         true,
     )?
     else {
@@ -638,7 +742,7 @@ pub(super) fn run_elevated(program: &str, parameters: &str) -> Result<u32, &'sta
     let (program, parameters) = (wide(program), wide(parameters));
     // SAFETY: This worker thread owns the apartment until `_apartment` drops.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() }
-        .map_err(|_| "Could not prepare administrator approval.")?;
+        .map_err(|_| crate::window::home::tr("Could not prepare administrator approval.", "No se pudo solicitar autorización de administrador."))?;
     let _apartment = Apartment;
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -654,13 +758,13 @@ pub(super) fn run_elevated(program: &str, parameters: &str) -> Result<u32, &'sta
     let error = std::io::Error::last_os_error().raw_os_error();
     if !started {
         return Err(if error == Some(ERROR_CANCELLED as i32) {
-            "Administrator approval was canceled."
+            crate::window::home::tr("Administrator approval was canceled.", "Se canceló la autorización del administrador.")
         } else {
-            "Windows could not start the setup program."
+            crate::window::home::tr("Windows could not start the setup program.", "Windows no pudo iniciar el instalador.")
         });
     }
     if request.hProcess.is_null() {
-        return Err("Windows did not report the setup program's result.");
+        return Err(crate::window::home::tr("Windows did not report the setup program's result.", "Windows no confirmó el resultado de la instalación."));
     }
     // SAFETY: The successful call transferred ownership of the returned handle.
     let _process = unsafe { OwnedHandle::from_raw_handle(request.hProcess) };
@@ -669,7 +773,7 @@ pub(super) fn run_elevated(program: &str, parameters: &str) -> Result<u32, &'sta
     if unsafe { WaitForSingleObject(request.hProcess, INFINITE) } != WAIT_OBJECT_0
         || unsafe { GetExitCodeProcess(request.hProcess, &mut exit) } == 0
     {
-        return Err("Windows did not report the setup program's result.");
+        return Err(crate::window::home::tr("Windows did not report the setup program's result.", "Windows no confirmó el resultado de la instalación."));
     }
     Ok(exit)
 }
@@ -695,7 +799,7 @@ pub(super) fn enter_identifier(
     prompt: IdentifierPrompt,
 ) -> Result<Option<[u8; 16]>, &'static str> {
     enter_text(window, EntryPrompt::Identifier(prompt))?
-        .map(|text| nonzero_id(&text).ok_or("Invalid ID."))
+        .map(|text| nonzero_id(&text).ok_or(crate::window::home::tr("Invalid ID.", "Identificador no válido.")))
         .transpose()
 }
 
@@ -706,7 +810,7 @@ pub(super) fn enter_key_instance(window: HWND) -> Result<Option<String>, &'stati
 pub(super) fn select_shortcut_path(window: HWND) -> Result<Option<PathBuf>, &'static str> {
     let Some(folder) = pick(
         window,
-        w!("Choose where to put the protected shortcut"),
+        PCWSTR(localized_wide!("Choose where to put the protected shortcut", "Elige dónde guardar el acceso directo protegido")),
         true,
     )?
     else {
@@ -716,13 +820,13 @@ pub(super) fn select_shortcut_path(window: HWND) -> Result<Option<PathBuf>, &'st
         return Ok(None);
     };
     let name = vault_cli::migration_link::shortcut_file_name(&name)
-        .ok_or("Choose a valid Windows shortcut name.")?;
+        .ok_or(crate::window::home::tr("Choose a valid Windows shortcut name.", "Elige un nombre válido para el acceso directo de Windows."))?;
     let path = PathBuf::from(folder).join(name);
     if !path
         .to_str()
         .is_some_and(vault_cli::migration_link::valid_shortcut_path)
     {
-        return Err("Choose a shorter local path for the shortcut.");
+        return Err(crate::window::home::tr("Choose a shorter local path for the shortcut.", "Elige una ruta local más corta para el acceso directo."));
     }
     Ok(Some(path))
 }
@@ -732,7 +836,7 @@ pub(super) fn select_mexasafe_folder_location(
 ) -> Result<Option<PathBuf>, &'static str> {
     pick(
         window,
-        w!("Choose where to put the Mexasafe folder shortcut"),
+        PCWSTR(localized_wide!("Choose where to put the Mexasafe folder shortcut", "Elige dónde guardar el acceso directo de la carpeta Mexasafe")),
         true,
     )
     .map(|folder| folder.map(|path| PathBuf::from(path).join("Mexasafe.lnk")))
@@ -745,6 +849,7 @@ fn nonzero_id(text: &str) -> Option<[u8; 16]> {
 #[derive(Clone, Copy)]
 enum EntryPrompt {
     ProtectedFile,
+    HistorySearch,
     ImportSource,
     NewFileName,
     ExportFileName,
@@ -762,132 +867,124 @@ const PROTECTED_FILE_PATH_BYTES: usize = 4096;
 impl EntryPrompt {
     fn labels(self) -> (*const u16, *const u16, *const u16) {
         match self {
+            Self::HistorySearch => (
+                localized_wide!("Mexasafe · Search history", "Mexasafe · Buscar en el historial"),
+                localized_wide!("Find a name in this saved folder", "Buscar un nombre en esta carpeta guardada"),
+                localized_wide!("Enter part of a file or folder name.", "Escribe parte del nombre de un archivo o carpeta."),
+            ),
             Self::ProtectedFile => (
-                wide_static!("Mexasafe · Restore an earlier version"),
-                wide_static!("Enter the file’s path within the protected folder."),
-                wide_static!("Use a relative path, such as Invoices\\March.xlsx."),
+                localized_wide!("Mexasafe · Restore an earlier version", "Mexasafe · Restaurar una versión anterior"),
+                localized_wide!("Enter the file’s path within the protected folder.", "Ingresa la ruta del archivo dentro de la carpeta protegida."),
+                localized_wide!("Use a relative path, such as Invoices\\March.xlsx.", "Usa una ruta relativa, por ejemplo Facturas\\Marzo.xlsx."),
             ),
             Self::ImportSource => (
-                wide_static!("Mexasafe · File import"),
-                wide_static!("Enter the path to the original file."),
-                wide_static!("Enter an absolute file path on a local drive."),
+                localized_wide!("Mexasafe · File import", "Mexasafe · Importar archivo"),
+                localized_wide!("Enter the path to the original file.", "Escribe la ruta del archivo original."),
+                localized_wide!("Enter an absolute file path on a local drive.", "Escribe la ruta completa del archivo en una unidad local."),
             ),
             Self::NewFileName => (
-                wide_static!("Mexasafe · Create new file"),
-                wide_static!("Enter the name for the empty protected file."),
-                wide_static!("Use a file name without a folder path."),
+                localized_wide!("Mexasafe · Create new file", "Mexasafe · Crear archivo"),
+                localized_wide!("Enter the name for the empty protected file.", "Asigna un nombre al archivo protegido vacío."),
+                localized_wide!("Use a file name without a folder path.", "Usa solo el nombre del archivo, sin la ruta."),
             ),
             Self::ExportFileName => (
-                wide_static!("Mexasafe · Export destination"),
-                wide_static!("Enter the name for the exported copy."),
-                wide_static!("Use a file name without a folder path. The extension is optional."),
+                localized_wide!("Mexasafe · Export destination", "Mexasafe · Destino de exportación"),
+                localized_wide!("Enter the name for the exported copy.", "Escribe el nombre de la copia exportada."),
+                localized_wide!("Use a file name without a folder path. The extension is optional.", "Escribe el nombre sin la ruta. La extensión es opcional."),
             ),
             Self::ExportPath => (
-                wide_static!("Mexasafe · Export a copy"),
-                wide_static!(
-                    "Enter the local destination for the copy. Approval releases it outside vault protection."
-                ),
-                wide_static!(
-                    "Enter a full local file path with a new filename. The extension is optional."
-                ),
+                localized_wide!("Mexasafe · Export a copy", "Mexasafe · Exportar copia"),
+                localized_wide!("Enter the local destination for the copy. Approval releases it outside vault protection.", "Indica el destino local. Si autorizas la copia, quedará fuera de la protección de la bóveda."),
+                localized_wide!("Enter a full local file path with a new filename. The extension is optional.", "Escribe la ruta local completa con un nombre nuevo. La extensión es opcional."),
             ),
             Self::Identifier(prompt) => {
                 let (title, description) = match prompt {
                     IdentifierPrompt::ShareRecipient => (
-                        wide_static!("Mexasafe · Local sharing"),
-                        wide_static!("Enter the recipient principal ID from the vault policy."),
+                        localized_wide!("Mexasafe · Local sharing", "Mexasafe · Compartir en red local"),
+                        localized_wide!("Enter the recipient principal ID from the vault policy.", "Ingresa el ID del destinatario indicado en la política de la bóveda."),
                     ),
                     IdentifierPrompt::ShareInvitation => (
-                        wide_static!("Mexasafe · Local sharing"),
-                        wide_static!("Enter the invitation code from the file owner."),
+                        localized_wide!("Mexasafe · Local sharing", "Mexasafe · Compartir en red local"),
+                        localized_wide!("Enter the invitation code from the file owner.", "Escribe el código de invitación del propietario del archivo."),
                     ),
                     IdentifierPrompt::ShareReceipt => (
-                        wide_static!("Mexasafe · Local sharing"),
-                        wide_static!("Enter the code from the sharing receipt."),
+                        localized_wide!("Mexasafe · Local sharing", "Mexasafe · Compartir en red local"),
+                        localized_wide!("Enter the code from the sharing receipt.", "Ingresa el código del comprobante de uso compartido."),
                     ),
                     IdentifierPrompt::SharedVault => (
-                        wide_static!("Mexasafe · Shared vault"),
-                        wide_static!(
-                            "Enter the shared vault ID provided by your vault administrator."
-                        ),
+                        localized_wide!("Mexasafe · Shared vault", "Mexasafe · Bóveda compartida"),
+                        localized_wide!("Enter the shared vault ID provided by your vault administrator.", "Ingresa el ID de la bóveda compartida que te dio el administrador."),
                     ),
                     IdentifierPrompt::EnrollmentReceipt => (
-                        wide_static!("Mexasafe · Security keys"),
-                        wide_static!("Enter the request number from an earlier key setup."),
+                        localized_wide!("Mexasafe · Security keys", "Mexasafe · Llaves de seguridad"),
+                        localized_wide!("Enter the request number from an earlier key setup.", "Ingresa el número de solicitud de una configuración anterior de la llave."),
                     ),
                     IdentifierPrompt::RestoreReceipt => (
-                        wide_static!("Mexasafe · Check restore status"),
-                        wide_static!("Enter the restore receipt shown when you restored the file."),
+                        localized_wide!("Mexasafe · Check restore status", "Mexasafe · Consultar restauración"),
+                        localized_wide!("Enter the restore receipt shown when you restored the file.", "Ingresa el comprobante que viste al restaurar el archivo."),
                     ),
                     IdentifierPrompt::DeletionReceipt => (
-                        wide_static!("Mexasafe · Check deletion status"),
-                        wide_static!("Enter the deletion receipt shown when you deleted the file."),
+                        localized_wide!("Mexasafe · Check deletion status", "Mexasafe · Consultar eliminación"),
+                        localized_wide!("Enter the deletion receipt shown when you deleted the file.", "Ingresa el comprobante que viste al eliminar el archivo."),
                     ),
                     IdentifierPrompt::FileCopyReceipt => (
-                        wide_static!("Mexasafe · Check import status"),
-                        wide_static!("Enter the import receipt shown when you imported the files."),
+                        localized_wide!("Mexasafe · Check import status", "Mexasafe · Consultar importación"),
+                        localized_wide!("Enter the import receipt shown when you imported the files.", "Ingresa el comprobante que viste al importar los archivos."),
                     ),
                     IdentifierPrompt::LastRemovedVersion => (
-                        wide_static!("Mexasafe · Restore deleted file"),
-                        wide_static!("Enter the removed version shown when the file was deleted."),
+                        localized_wide!("Mexasafe · Restore deleted file", "Mexasafe · Recuperar archivo eliminado"),
+                        localized_wide!("Enter the removed version shown when the file was deleted.", "Ingresa el número de versión que viste al eliminar el archivo."),
                     ),
                     IdentifierPrompt::RetainedVersion => (
-                        wide_static!("Mexasafe · Choose an earlier version"),
-                        wide_static!("Enter the version number to restore."),
+                        localized_wide!("Mexasafe · Choose an earlier version", "Mexasafe · Elegir versión anterior"),
+                        localized_wide!("Enter the version number to restore.", "Ingresa el número de versión que quieres restaurar."),
                     ),
                     IdentifierPrompt::LostCredential => (
-                        wide_static!("Mexasafe · Lost-key recovery"),
-                        wide_static!(
-                            "Enter the key ID of the lost security key. Mexasafe showed it when the key was set up."
-                        ),
+                        localized_wide!("Mexasafe · Lost-key recovery", "Mexasafe · Recuperar llave perdida"),
+                        localized_wide!("Enter the key ID of the lost security key. Mexasafe showed it when the key was set up.", "Ingresa el identificador de la llave perdida que mostró Mexasafe al registrarla."),
                     ),
                     IdentifierPrompt::DatabaseResource => (
-                        wide_static!("Mexasafe · Protected database"),
-                        wide_static!("Enter the protected database resource ID."),
+                        localized_wide!("Mexasafe · Protected database", "Mexasafe · Base de datos protegida"),
+                        localized_wide!("Enter the protected database resource ID.", "Ingresa el ID del recurso de la base de datos protegida."),
                     ),
                 };
                 (
                     title,
                     description,
-                    wide_static!(
-                        "Enter all 32 characters exactly as shown: digits 0–9 and letters a–f."
-                    ),
+                    localized_wide!("Enter all 32 characters exactly as shown: digits 0–9 and letters a–f.", "Copia los 32 caracteres tal como aparecen. Usa dígitos del 0 al 9 y letras de la a a la f."),
                 )
             }
             Self::KeyInstance => (
-                wide_static!("Mexasafe · Associate a security key"),
-                wide_static!(
-                    "Paste the key's Device instance path from Device Manager. Keep the key connected."
-                ),
-                wide_static!("Enter the exact device instance path."),
+                localized_wide!("Mexasafe · Associate a security key", "Mexasafe · Asociar llave de seguridad"),
+                localized_wide!("Paste the key's Device instance path from Device Manager. Keep the key connected.", "Pega la ruta de instancia del dispositivo desde el Administrador de dispositivos. Mantén conectada la llave."),
+                localized_wide!("Enter the exact device instance path.", "Ingresa la ruta exacta de instancia del dispositivo."),
             ),
             Self::RetentionMinimum => (
-                wide_static!("Mexasafe · Change retention"),
-                wide_static!(
-                    "Enter the minimum number of folder revisions to retain. Enter 0 to keep all."
-                ),
-                wide_static!("Enter a whole number within the supported range."),
+                localized_wide!("Mexasafe · Change retention", "Mexasafe · Cambiar retención"),
+                localized_wide!("Enter the minimum number of folder revisions to retain. Enter 0 to keep all.", "Indica el mínimo de versiones de la carpeta a conservar. Usa 0 para conservar todas."),
+                localized_wide!("Enter a whole number within the supported range.", "Ingresa un número entero dentro del intervalo permitido."),
             ),
             Self::PurgeBoundary { .. } => (
-                wide_static!("Mexasafe · Request history purge"),
-                wide_static!("Enter the first folder revision to keep."),
-                wide_static!("Choose a revision within the range shown in the review."),
+                localized_wide!("Mexasafe · Request history purge", "Mexasafe · Solicitar borrado del historial"),
+                localized_wide!("Enter the first folder revision to keep.", "Indica la primera versión de la carpeta que se conservará."),
+                localized_wide!("Choose a revision within the range shown in the review.", "Elige una versión dentro del intervalo de la revisión."),
             ),
             Self::RestoreRevision { .. } => (
-                wide_static!("Mexasafe · Restore folder"),
-                wide_static!("Choose an earlier retained folder revision."),
-                wide_static!("Enter a revision within the displayed range."),
+                localized_wide!("Mexasafe · Restore folder", "Mexasafe · Restaurar carpeta"),
+                localized_wide!("Choose an earlier retained folder revision.", "Elige una versión anterior conservada de la carpeta."),
+                localized_wide!("Enter a revision within the displayed range.", "Ingresa una versión dentro del intervalo indicado."),
             ),
             Self::ShortcutName => (
-                wide_static!("Mexasafe · Explorer shortcut"),
-                wide_static!("Name the shortcut to the protected view."),
-                wide_static!("Use a name without a folder path."),
+                localized_wide!("Mexasafe · Explorer shortcut", "Mexasafe · Acceso directo"),
+                localized_wide!("Name the shortcut to the protected view.", "Asigna un nombre al acceso directo a la vista protegida."),
+                localized_wide!("Use a name without a folder path.", "Usa un nombre sin ruta de carpeta."),
             ),
         }
     }
 
     fn input_limit(self) -> usize {
         match self {
+            Self::HistorySearch => 255,
             Self::ProtectedFile => PROTECTED_FILE_PATH_BYTES,
             Self::ImportSource => MAX_PATH_UNITS,
             Self::Identifier(_) => 32,
@@ -902,6 +999,7 @@ impl EntryPrompt {
 
     fn accepts(self, text: &str) -> bool {
         match self {
+            Self::HistorySearch => !text.trim().is_empty() && !text.chars().any(char::is_control),
             Self::ProtectedFile => {
                 text.len() <= PROTECTED_FILE_PATH_BYTES
                     && text
@@ -969,36 +1067,36 @@ pub(super) fn show_app_requirements(
     let (heading, content, icon) = match result {
         Some(page) if !page.entries.is_empty() => {
             let mut content = String::from(
-                "The service matched these approved app profiles and operations to your access for this file.",
+                crate::window::home::tr("The service matched these approved app profiles and operations to your access for this file.", "Estas aplicaciones y operaciones están autorizadas para tu acceso a este archivo."),
             );
             for entry in &page.entries {
                 let access = if entry.edit_granted {
-                    "View and edit"
+                    crate::window::home::tr("View and edit", "Ver y editar")
                 } else {
-                    "View only"
+                    crate::window::home::tr("View only", "Solo lectura")
                 };
                 let _ = write!(content, "\n\n{} · {access}", entry.label);
             }
             if page.more {
-                content.push_str("\n\nUse the app controls to see additional matches.");
+                content.push_str(crate::window::home::tr("\n\nUse the app controls to see additional matches.", "\n\nUsa los controles de aplicaciones para ver más opciones."));
             }
-            content.push_str("\n\nOpening the file requires hardware-key approval.");
-            (wide_static!("Approved apps for this file"), content, null())
+            content.push_str(crate::window::home::tr("\n\nOpening the file requires hardware-key approval.", "\n\nPara abrir el archivo, autoriza el acceso con tu llave de seguridad."));
+            (localized_wide!("Approved apps for this file", "Aplicaciones autorizadas para este archivo"), content, null())
         }
         Some(_) => (
-            wide_static!("No approved app can open this file"),
+            localized_wide!("No approved app can open this file", "Ninguna aplicación autorizada puede abrir este archivo"),
             String::from(
-                "Your file remains in the vault. The vault administrator approves the exact app build and the files and operations it can access. Ask your administrator to review this file's app profiles and your access.",
+                crate::window::home::tr("Your file remains in the vault. The vault administrator approves the exact app build and the files and operations it can access. Ask your administrator to review this file's app profiles and your access.", "El archivo sigue en la bóveda. El administrador autoriza cada versión de la aplicación y limita sus archivos y operaciones. Pídele que revise las aplicaciones permitidas para este archivo y tus permisos."),
             ),
             TD_WARNING_ICON,
         ),
         None => (
-            wide_static!("App availability is unconfirmed"),
-            String::from("Check the approved apps for this file again before requesting access."),
+            localized_wide!("App availability is unconfirmed", "Aplicaciones disponibles sin confirmar"),
+            String::from(crate::window::home::tr("Check the approved apps for this file again before requesting access.", "Vuelve a consultar las aplicaciones autorizadas antes de solicitar acceso.")),
             TD_WARNING_ICON,
         ),
     };
-    let actions = [task_button(REVIEW, wide_static!("Review approval request"))];
+    let actions = [task_button(REVIEW, localized_wide!("Review approval request", "Revisar solicitud de autorización"))];
     let buttons = if context != AppRequirementsContext::ReadOnly && result.is_some() {
         actions.as_slice()
     } else {
@@ -1006,7 +1104,7 @@ pub(super) fn show_app_requirements(
     };
     let choice = task_dialog_with_icon(
         window,
-        wide_static!("Mexasafe · Approved apps"),
+        localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
         heading,
         &content,
         buttons,
@@ -1105,27 +1203,29 @@ pub(super) fn show_update_details(
     const INSTALL: i32 = 101;
     let (heading, content) = match review {
         UpdateReview::NoneAvailable => (
-            wide_static!("Release update details"),
+            localized_wide!("Release update details", "Detalles de la actualización"),
             String::from(
-                "Your administrator can verify a signed release and make it available here.",
+                crate::window::home::tr("Your administrator can verify a signed release and make it available here.", "El administrador puede verificar una versión firmada y ofrecerla aquí."),
             ),
         ),
         UpdateReview::InProgress { candidate_version } => (
-            wide_static!("Update in progress"),
-            format!(
-                "An administrator must finish or resume maintenance for release {candidate_version}."
+            localized_wide!("Update in progress", "Actualización en curso"),
+            localized_format!(
+                "An administrator must finish or resume maintenance for release {candidate_version}.",
+                "Un administrador debe finalizar o reanudar el mantenimiento de la versión {candidate_version}."
             ),
         ),
         UpdateReview::Available(update) => {
             let next = if update.desktop_task_id.is_some() {
-                "Save your work and close other Mexasafe windows. Windows will ask for administrator approval. The updater stops the service and ends protected sessions."
+                crate::window::home::tr("Save your work and close other Mexasafe windows. Windows will ask for administrator approval. The updater stops the service and ends protected sessions.", "Guarda tu trabajo y cierra las demás ventanas de Mexasafe. Windows pedirá autorización de administrador. La actualización detendrá el servicio y cerrará las sesiones protegidas.")
             } else {
-                "An administrator can install these exact release files through signed Mexasafe maintenance."
+                crate::window::home::tr("An administrator can install these exact release files through signed Mexasafe maintenance.", "Un administrador puede instalar estos archivos exactos mediante el mantenimiento firmado de Mexasafe.")
             };
             (
-                wide_static!("Verified update available"),
-                format!(
+                localized_wide!("Verified update available", "Actualización verificada disponible"),
+                localized_format!(
                     "Installed version {}\nReviewed version {}\nArchitecture {}\n\nPublisher verified during review\nSigner SHA-256 {}\n\n{next}",
+                    "Versión instalada {}\nVersión revisada {}\nArquitectura {}\n\nEditor verificado durante la revisión\nSHA-256 del firmante {}\n\n{next}",
                     update.installed_version,
                     update.candidate_version,
                     update.architecture,
@@ -1134,7 +1234,7 @@ pub(super) fn show_update_details(
             )
         }
     };
-    let install = [task_button(INSTALL, wide_static!("Install update"))];
+    let install = [task_button(INSTALL, localized_wide!("Install update", "Instalar actualización"))];
     let choices = match review {
         UpdateReview::Available(update) if update.desktop_task_id.is_some() => &install[..],
         _ => &[],
@@ -1142,7 +1242,7 @@ pub(super) fn show_update_details(
     matches!(
         task_dialog(
             window,
-            wide_static!("Mexasafe · Release update details"),
+            localized_wide!("Mexasafe · Release update details", "Mexasafe · Detalles de actualización"),
             heading,
             &content,
             choices,
@@ -1174,14 +1274,14 @@ pub(super) fn start_reviewed_update(
     };
 
     let Ok(UpdateReview::Available(current)) = reviewed_update() else {
-        return Err("The reviewed update changed. Open Update details again.");
+        return Err(crate::window::home::tr("The reviewed update changed. Open Update details again.", "La actualización revisada cambió. Vuelve a abrir los detalles."));
     };
     if &current != expected {
-        return Err("The reviewed update changed. Open Update details again.");
+        return Err(crate::window::home::tr("The reviewed update changed. Open Update details again.", "La actualización revisada cambió. Vuelve a abrir los detalles."));
     }
     let id = current
         .desktop_task_id
-        .ok_or("Desktop installation is unavailable for this update.")?;
+        .ok_or(crate::window::home::tr("Desktop installation is unavailable for this update.", "Esta actualización no se puede instalar desde el escritorio."))?;
     let parameters: Vec<_> = format!(r"/Run /TN \MexasafeReviewedUpdate-{id}")
         .encode_utf16()
         .chain([0])
@@ -1192,7 +1292,7 @@ pub(super) fn start_reviewed_update(
     let length =
         unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) } as usize;
     if length == 0 || length >= directory.len() {
-        return Err("Could not locate the Windows task launcher.");
+        return Err(crate::window::home::tr("Could not locate the Windows task launcher.", "No se encontró el iniciador de tareas de Windows."));
     }
     let mut executable = directory[..length].to_vec();
     executable.extend(r"\schtasks.exe".encode_utf16());
@@ -1200,7 +1300,7 @@ pub(super) fn start_reviewed_update(
 
     // SAFETY: This runs on the UI thread. Apartment balances initialization.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() }
-        .map_err(|_| "Could not prepare administrator approval.")?;
+        .map_err(|_| crate::window::home::tr("Could not prepare administrator approval.", "No se pudo preparar la autorización del administrador."))?;
     let _apartment = Apartment;
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -1217,14 +1317,14 @@ pub(super) fn start_reviewed_update(
     if unsafe { ShellExecuteExW(&mut request) } == 0 {
         return Err(
             if std::io::Error::last_os_error().raw_os_error() == Some(ERROR_CANCELLED as i32) {
-                "Update installation was canceled."
+                crate::window::home::tr("Update installation was canceled.", "Se canceló la actualización.")
             } else {
-                "Windows could not start the approved update task."
+                crate::window::home::tr("Windows could not start the approved update task.", "Windows no pudo iniciar la actualización autorizada.")
             },
         );
     }
     if request.hProcess.is_null() {
-        return Err("The update request could not be confirmed.");
+        return Err(crate::window::home::tr("The update request could not be confirmed.", "No se pudo confirmar la solicitud de actualización."));
     }
     // SAFETY: The successful call transferred ownership of the returned handle.
     let _process = unsafe { OwnedHandle::from_raw_handle(request.hProcess) };
@@ -1233,10 +1333,10 @@ pub(super) fn start_reviewed_update(
     if unsafe { WaitForSingleObject(request.hProcess, 3000) } != WAIT_OBJECT_0
         || unsafe { GetExitCodeProcess(request.hProcess, &mut exit) } == 0
     {
-        return Err("The update request could not be confirmed.");
+        return Err(crate::window::home::tr("The update request could not be confirmed.", "No se pudo confirmar la solicitud de actualización."));
     }
     if exit != 0 {
-        return Err("Windows refused the approved update task.");
+        return Err(crate::window::home::tr("Windows refused the approved update task.", "Windows rechazó la actualización autorizada."));
     }
     Ok(())
 }
@@ -1266,6 +1366,7 @@ pub(super) fn activity_time(unix_seconds: u64) -> Option<String> {
 }
 
 pub(super) enum BackupChoice {
+    History,
     BackUp,
     ChooseFolders,
     Check,
@@ -1281,31 +1382,34 @@ pub(super) fn confirm_vault_backup(
     const BACK_UP: i32 = 101;
     const CHOOSE: i32 = 102;
     const CHECK: i32 = 103;
-    let folder = |path: &Option<String>| path.clone().unwrap_or_else(|| "not chosen".into());
+    const HISTORY: i32 = 104;
+    use crate::window::home::tr;
+    let folder = |path: &Option<String>| path.as_deref().unwrap_or(tr("Not chosen", "Sin elegir")).to_owned();
     let content = format!(
-        "Mexasafe makes the encrypted backup in {destination}, then copies it to:
-Cloud folder: {}
-USB drive folder: {} (when plugged in)
-
-Mexasafe also backs up once a day on its own, and when you lock the vault if a day has passed. Your recovery drive is not needed, except to check a backup about once a month. Mexasafe keeps the 10 newest backups in each folder. The vault stays locked until the backup finishes.",
-        folder(&targets.cloud),
-        folder(&targets.drive),
+        "{}\n{destination}\n\n{}   {}\n{}   {}\n\n{}",
+        tr("Encrypted backup on this PC", "Respaldo cifrado en este equipo"),
+        tr("Sync folder", "Carpeta sincronizada"), folder(&targets.cloud),
+        tr("USB drive", "Unidad USB"), folder(&targets.drive),
+        tr("Keep the vault locked while backing up. Mexasafe keeps the ten newest copies per vault and folder. Connect the recovery drive monthly to check a copy. A sync folder still needs to finish uploading.",
+           "Mantén la bóveda bloqueada durante el respaldo. Se guardan las diez copias más recientes por bóveda y carpeta. Conecta la unidad de recuperación cada mes para verificar una copia. Espera a que termine la sincronización.")
     );
     task_dialog(
         window,
-        wide_static!("Mexasafe · Back up vault"),
-        wide_static!("Back up vault"),
+        if crate::window::home::spanish() { wide_static!("Mexasafe · Respaldos") } else { wide_static!("Mexasafe · Back up vault") },
+        if crate::window::home::spanish() { wide_static!("Respaldos") } else { wide_static!("Back up vault") },
         &content,
         &[
-            task_button(BACK_UP, wide_static!("Back up now")),
-            task_button(CHOOSE, wide_static!("Choose backup folders…")),
-            task_button(CHECK, wide_static!("Check newest backup…")),
+            task_button(BACK_UP, if crate::window::home::spanish() { wide_static!("Respaldar ahora") } else { wide_static!("Back up now") }),
+            task_button(CHOOSE, if crate::window::home::spanish() { wide_static!("Elegir carpetas de respaldo…") } else { wide_static!("Choose backup folders…") }),
+            task_button(HISTORY, localized_wide!("Backup history…", "Historial de respaldos…")),
+            task_button(CHECK, if crate::window::home::spanish() { wide_static!("Verificar el último respaldo…") } else { wide_static!("Check newest backup…") }),
         ],
         false,
     )
     .map(|choice| match choice {
         BACK_UP => BackupChoice::BackUp,
         CHOOSE => BackupChoice::ChooseFolders,
+        HISTORY => BackupChoice::History,
         CHECK => BackupChoice::Check,
         _ => BackupChoice::Cancel,
     })
@@ -1319,12 +1423,12 @@ pub(super) fn choose_backup_folders(
 ) -> Result<(), &'static str> {
     if let Some(path) = pick(
         window,
-        w!("Choose your OneDrive, Google Drive or Dropbox folder (its top level)"),
+        if crate::window::home::spanish() { w!("Elige la carpeta principal de OneDrive, Google Drive o Dropbox") } else { w!("Choose your OneDrive, Google Drive or Dropbox folder (its top level)") },
         true,
     )? {
         targets.cloud = Some(path);
     }
-    if let Some(path) = pick(window, w!("Choose a folder on your USB backup drive"), true)? {
+    if let Some(path) = pick(window, if crate::window::home::spanish() { w!("Elige una carpeta en la unidad USB de respaldo") } else { w!("Choose a folder on your USB backup drive") }, true)? {
         targets.drive = Some(path);
     }
     Ok(())
@@ -1333,16 +1437,18 @@ pub(super) fn choose_backup_folders(
 pub(super) fn show_vault_backup(window: HWND, message: &str) {
     const RECOVERY_INSTRUCTIONS: i32 = 101;
     let content = format!(
-        "{message}\n\nKeep the independent checkpoint and the archive available for recovery on another PC."
+        "{message}\n\n{}", crate::window::home::tr(
+            "Keep the backup folder and its .sha256 file together. Store your recovery drive separately.",
+            "Conserva la carpeta y su archivo .sha256 juntos. Guarda la unidad de recuperación por separado.")
     );
     if task_dialog(
         window,
-        wide_static!("Mexasafe · Back up vault"),
-        wide_static!("Back up vault"),
+        if crate::window::home::spanish() { wide_static!("Mexasafe · Respaldos") } else { wide_static!("Mexasafe · Back up vault") },
+        if crate::window::home::spanish() { wide_static!("Respaldos") } else { wide_static!("Back up vault") },
         &content,
         &[task_button(
             RECOVERY_INSTRUCTIONS,
-            wide_static!("View recovery instructions"),
+            if crate::window::home::spanish() { wide_static!("Ver instrucciones de recuperación") } else { wide_static!("View recovery instructions") },
         )],
         true,
     ) == Ok(RECOVERY_INSTRUCTIONS)
@@ -1365,30 +1471,30 @@ pub(super) fn show_integrity_failure(window: HWND, failure: IntegrityFailure) ->
     const RECOVERY: i32 = 1711;
     let folder = matches!(failure, IntegrityFailure::Folder);
     let heading = if folder {
-        wide_static!("Folder integrity check failed")
+        localized_wide!("Folder integrity check failed", "No se pudo verificar la integridad de la carpeta")
     } else {
-        wide_static!("File integrity check failed")
+        localized_wide!("File integrity check failed", "No se pudo verificar la integridad del archivo")
     };
     let content = match failure {
         IntegrityFailure::File => {
-            "The service could not verify this version and closed the protected session. Review retained versions or recover from a verified vault backup."
+            crate::window::home::tr("The service could not verify this version and closed the protected session. Review retained versions or recover from a verified vault backup.", "El servicio no pudo verificar esta versión y cerró la sesión protegida. Revisa las versiones conservadas o recupera un respaldo verificado.")
         }
         IntegrityFailure::SharedFile => {
-            "The main PC could not verify this file version. Ask the vault owner to review its retained versions or verify a backup on the main PC."
+            crate::window::home::tr("The main PC could not verify this file version. Ask the vault owner to review its retained versions or verify a backup on the main PC.", "El equipo principal no pudo verificar esta versión. Pide al propietario de la bóveda que revise las versiones conservadas o verifique un respaldo en ese equipo.")
         }
         IntegrityFailure::RetainedVersion => {
-            "This retained version could not be verified and the preview ended. Return to version history to choose another version, or review backup recovery."
+            crate::window::home::tr("This retained version could not be verified and the preview ended. Return to version history to choose another version, or review backup recovery.", "No se pudo verificar esta versión y se cerró la vista previa. Elige otra versión del historial o revisa las opciones de recuperación desde un respaldo.")
         }
         IntegrityFailure::FolderFile => {
-            "The service could not verify this file version. Review earlier versions from the file's details or recover from a verified vault backup."
+            crate::window::home::tr("The service could not verify this file version. Review earlier versions from the file's details or recover from a verified vault backup.", "El servicio no pudo verificar esta versión. Revisa las anteriores en los detalles del archivo o recupera un respaldo verificado.")
         }
         IntegrityFailure::Folder => {
-            "The requested folder could not be verified. Review recovery from a verified vault backup with your vault administrator."
+            crate::window::home::tr("The requested folder could not be verified. Review recovery from a verified vault backup with your vault administrator.", "No se pudo verificar la carpeta. Consulta con el administrador cómo recuperarla desde un respaldo verificado.")
         }
     };
     let buttons = [
-        task_button(RECOVERY, wide_static!("Recovery options")),
-        task_button(HISTORY, wide_static!("View version history")),
+        task_button(RECOVERY, localized_wide!("Recovery options", "Opciones de recuperación")),
+        task_button(HISTORY, localized_wide!("View version history", "Ver historial de versiones")),
     ];
     let buttons = match failure {
         IntegrityFailure::File => &buttons[..],
@@ -1397,7 +1503,7 @@ pub(super) fn show_integrity_failure(window: HWND, failure: IntegrityFailure) ->
     };
     match task_dialog_with_icon(
         window,
-        wide_static!("Mexasafe · File check"),
+        localized_wide!("Mexasafe · File check", "Mexasafe · Verificar archivo"),
         heading,
         content,
         buttons,
@@ -1419,42 +1525,82 @@ pub(super) fn show_integrity_failure(window: HWND, failure: IntegrityFailure) ->
 pub(super) fn show_backup_recovery(window: HWND) {
     let _ = task_dialog(
         window,
-        wide_static!("Mexasafe · Recover from a vault backup"),
-        wide_static!("Recover from a vault backup"),
-        "Ask your vault administrator to verify a separately stored backup and restore it on a clean PC. Keep the current vault available for review.\n\nSecurity keys from the backup stay locked. Once the service starts, open Recovery options and choose Replace a lost security key with the authorized offline recovery materials. Use a current security key for fresh approval when you open a protected file.",
+        localized_wide!("Mexasafe · Recover from a vault backup", "Mexasafe · Recuperar un respaldo"),
+        localized_wide!("Recover from a vault backup", "Recuperar un respaldo"),
+        crate::window::home::tr("On a clean PC, open Mexasafe Setup and choose Restore. Select the backup folder with its matching .sha256 receipt. Connect the recovery drive and make sure both recovery packages are available.\n\nSecurity keys from the backup stay locked. Once the service starts, open Recovery options and choose Replace a lost security key with the authorized offline recovery materials. Use a current security key for fresh approval when you open a protected file.",
+            "En un equipo limpio, abre el instalador y elige restaurar. Selecciona la carpeta del respaldo con su archivo .sha256. Conecta la unidad de recuperación y ten a mano ambos paquetes.\n\nLas llaves anteriores siguen bloqueadas. Abre Recuperación y elige reemplazar una llave perdida. Verifica el acceso con una llave vigente."),
         &[],
         true,
     );
 }
 
+pub(super) fn service_guidance(problem: ServiceStatusError) -> &'static str {
+    use crate::window::home::tr;
+    use ServiceStatusError::*;
+    match problem {
+        AccountDenied => tr(
+            "This Windows account cannot open protected files. Sign in with an authorized account or ask the vault owner for access.",
+            "Esta cuenta de Windows no puede abrir archivos protegidos. Usa una cuenta autorizada o pide acceso al propietario de la bóveda.",
+        ),
+        IncompatibleProtocol => tr(
+            "The app and service versions differ. Protected access is unavailable. Install the matching signed release and reopen Mexasafe.",
+            "La aplicación y el servicio tienen versiones distintas. No hay acceso protegido. Instala la versión firmada correspondiente y vuelve a abrir Mexasafe.",
+        ),
+        UnverifiedIdentity | UnverifiedRelease => tr(
+            "Protected access is unavailable. Ask your administrator to verify the signed release and repair the installation before trying again.",
+            "No hay acceso protegido. Pide al administrador que verifique la versión firmada y repare la instalación antes de reintentar.",
+        ),
+        ServiceInactive => tr(
+            "The Windows service is stopped. Protected access is unavailable. Check again after the service starts.",
+            "El servicio de Windows está detenido. No hay acceso protegido. Vuelve a comprobarlo cuando se inicie el servicio.",
+        ),
+        Unavailable | LocalRequest | Unconfirmed => tr(
+            "Mexasafe could not confirm service access. Check again, then request fresh approval. If this continues, share the diagnostic ID with your administrator.",
+            "No se pudo confirmar el acceso al servicio. Vuelve a comprobarlo y solicita otra autorización. Si el problema continúa, da el código de diagnóstico al administrador.",
+        ),
+    }
+}
+
+#[test]
+fn localized_recovery_and_service_messages_preserve_decisions() {
+    use vault_protocol::broker::activity::Event;
+    use crate::window::home::in_language;
+    in_language(true, || {
+        assert!(service_guidance(ServiceStatusError::AccountDenied).contains("cuenta autorizada"));
+        assert!(service_guidance(ServiceStatusError::IncompatibleProtocol).contains("versiones distintas"));
+        assert!(service_guidance(ServiceStatusError::UnverifiedIdentity).contains("verifique"));
+        assert_eq!(activity::event_display(Event::CollectionRestoreUnconfirmed).1, "Sin confirmar");
+        assert_eq!(activity::event_display(Event::CollectionRestoreFailed).1, "Falló");
+        assert_eq!(activity::event_display(Event::CollectionRestored).1, "Completado");
+        let ticket = 21_u128;
+        assert_eq!(localized_format!("Receipt {ticket:032x}", "Comprobante {ticket:032x}"),
+            "Comprobante 00000000000000000000000000000015");
+    });
+    in_language(false, || {
+        assert_eq!(activity::event_display(Event::CollectionRestoreUnconfirmed).1, "Unconfirmed");
+        assert!(service_guidance(ServiceStatusError::ServiceInactive).contains("stopped"));
+    });
+}
+
 pub(super) fn show_service_problem(window: HWND, problem: ServiceStatusError) -> bool {
+    use crate::window::home::tr;
     const CHECK_AGAIN: i32 = 101;
     const COPY_DIAGNOSTIC: i32 = 102;
     let buttons = [
-        task_button(CHECK_AGAIN, wide_static!("Check again")),
-        task_button(COPY_DIAGNOSTIC, wide_static!("Copy diagnostic ID")),
+        task_button(CHECK_AGAIN, localized_wide!("Check again", "Volver a comprobar")),
+        task_button(COPY_DIAGNOSTIC, localized_wide!("Copy diagnostic ID", "Copiar código de diagnóstico")),
     ];
     let mut copy_result = "";
-    let (heading, next) = match problem {
-        ServiceStatusError::UnverifiedRelease => (
-            wide_static!("Vault service could not be verified"),
-            "Protected access is unavailable from this window. Ask your administrator to verify the signed release and repair the installation.",
-        ),
-        ServiceStatusError::ServiceInactive => (
-            wide_static!("Vault service unavailable"),
-            "Protected access is unavailable from this window. Check again after the Windows service starts.",
-        ),
-        _ => (
-            wide_static!("Vault service unavailable"),
-            "Protected access unavailable from this window. Request fresh approval when the service responds.",
-        ),
+    let heading = match problem {
+        ServiceStatusError::UnverifiedRelease | ServiceStatusError::UnverifiedIdentity =>
+            localized_wide!("Vault service could not be verified", "No se pudo verificar el servicio de la bóveda"),
+        _ => localized_wide!("Protected access unavailable", "Acceso protegido no disponible"),
     };
+    let next = service_guidance(problem);
+    let detail: Vec<_> = format!("{} {}", tr("Diagnostic ID", "Código de diagnóstico"), problem.diagnostic_id())
+        .encode_utf16().chain([0]).collect();
     loop {
-        let text: Vec<u16> = format!(
-            "{next}\n\n{}\nDiagnostic ID {}{copy_result}",
-            problem.message(),
-            problem.diagnostic_id(),
-        )
+        let text: Vec<u16> = format!("{next}{copy_result}")
         .encode_utf16()
         .chain([0])
         .collect();
@@ -1469,6 +1615,9 @@ pub(super) fn show_service_problem(window: HWND, problem: ServiceStatusError) ->
             },
             pszMainInstruction: heading,
             pszContent: text.as_ptr(),
+            pszExpandedInformation: detail.as_ptr(),
+            pszExpandedControlText: localized_wide!("Hide details", "Ocultar detalles"),
+            pszCollapsedControlText: localized_wide!("View details", "Ver detalles"),
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
             nDefaultButton: CHECK_AGAIN,
@@ -1483,9 +1632,9 @@ pub(super) fn show_service_problem(window: HWND, problem: ServiceStatusError) ->
             CHECK_AGAIN => return true,
             COPY_DIAGNOSTIC => {
                 copy_result = if copy_public_text(window, problem.diagnostic_id()) {
-                    "\nDiagnostic ID copied."
+                    tr("\nDiagnostic ID copied.", "\nCódigo de diagnóstico copiado.")
                 } else {
-                    "\nCould not copy the diagnostic ID."
+                    tr("\nCould not copy the diagnostic ID.", "\nNo se pudo copiar el código de diagnóstico.")
                 };
             }
             _ => return false,
@@ -1545,13 +1694,13 @@ pub(super) fn choose_edit_source(
     file_name: Option<&[u16]>,
 ) -> Result<Option<EditSource>, &'static str> {
     let file = Zeroizing::new(
-        "File: "
+        crate::window::home::tr("File: ", "Archivo: ")
             .encode_utf16()
             .chain(file_name.unwrap_or(&[]).iter().copied())
             .chain([0])
             .collect::<Vec<_>>(),
     );
-    let app_label: Vec<_> = "Approved app: "
+    let app_label: Vec<_> = crate::window::home::tr("Approved app: ", "Aplicación autorizada: ")
         .encode_utf16()
         .chain(app.label.encode_utf16())
         .chain([0])
@@ -1560,7 +1709,7 @@ pub(super) fn choose_edit_source(
         file: if file_name.is_some() {
             file.as_ptr()
         } else {
-            wide_static!("File: Selected protected file")
+            localized_wide!("File: Selected protected file", "Archivo: archivo protegido seleccionado")
         },
         app: app_label.as_ptr(),
         checkpoint: app.checkpoint_resume,
@@ -1580,7 +1729,7 @@ pub(super) fn choose_edit_source(
         OPEN_SAVED_VERSION => Ok(Some(EditSource::Saved)),
         RESUME_CHECKPOINT if app.checkpoint_resume => Ok(Some(EditSource::Checkpoint)),
         IDCANCEL => Ok(None),
-        _ => Err("Could not display the saved version and checkpoint choices."),
+        _ => Err(crate::window::home::tr("Could not display the saved version and checkpoint choices.", "No se pudieron mostrar las versiones guardadas ni los puntos de control.")),
     }
 }
 
@@ -1633,18 +1782,16 @@ unsafe extern "system" fn resume_dialog(
         match message {
             WM_INITDIALOG => {
                 let labels = &*(lparam as *const ResumeLabels);
-                SetWindowTextW(window, wide_static!("Mexasafe · Resume editing"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Resume editing", "Mexasafe · Continuar edición"));
                 let status = if labels.checkpoint {
-                    wide_static!(
-                        "Mexasafe checks for a protected checkpoint after hardware-key approval."
-                    )
+                    localized_wide!("Mexasafe checks for a protected checkpoint after hardware-key approval.", "Tras la autorización con tu llave, Mexasafe buscará un punto de control protegido.")
                 } else {
-                    wide_static!("This approved app opens the saved version.")
+                    localized_wide!("This approved app opens the saved version.", "Esta aplicación autorizada abre la versión guardada.")
                 };
                 let controls = [
                     (
                         wide_static!("STATIC"),
-                        wide_static!("Resume editing"),
+                        localized_wide!("Resume editing", "Continuar edición"),
                         SS_CENTER,
                         RESUME_HEADING,
                         [14, 55, 270, 21],
@@ -1679,14 +1826,14 @@ unsafe extern "system" fn resume_dialog(
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("Open saved version"),
+                        localized_wide!("Open saved version", "Abrir versión guardada"),
                         WS_TABSTOP,
                         OPEN_SAVED_VERSION,
                         [42, 132, 103, 18],
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("Resume checkpoint"),
+                        localized_wide!("Resume checkpoint", "Retomar borrador"),
                         WS_TABSTOP
                             | BS_OWNERDRAW as u32
                             | if labels.checkpoint { 0 } else { WS_DISABLED },
@@ -1763,18 +1910,19 @@ pub(super) fn choose_workspace_handoff(
     for entry in &page.apps.entries {
         let label = entry.label.replace('&', "&&");
         options.push(WorkspaceHandoffChoice::Open(entry.profile, Mode::View));
-        captions.push(format!("{label} · View"));
+        captions.push(localized_format!("{label} · View", "{label} · Ver"));
         if entry.edit_granted {
             options.push(WorkspaceHandoffChoice::Open(entry.profile, Mode::Edit));
-            captions.push(format!("{label} · View and edit"));
+            captions.push(localized_format!("{label} · View and edit", "{label} · Ver y editar"));
         }
     }
     if page.apps.more {
         options.push(WorkspaceHandoffChoice::NextPage);
-        captions.push("Next page".into());
+        captions.push(crate::window::home::tr("Next page", "Página siguiente").into());
     }
-    let review: Vec<u16> = format!(
+    let review: Vec<u16> = localized_format!(
         "The next app opens this version after separate hardware-key approval.\n\nVersion {:032x}",
+        "La otra aplicación abrirá esta versión después de otra autorización con tu llave.\n\nVersión {:032x}",
         u128::from_be_bytes(page.version.0),
     )
     .encode_utf16()
@@ -1782,7 +1930,7 @@ pub(super) fn choose_workspace_handoff(
     .collect();
     let choice = choose_option(
         window,
-        wide_static!("Choose protected app"),
+        localized_wide!("Choose protected app", "Elegir aplicación autorizada"),
         review.as_ptr(),
         &captions,
         None,
@@ -1858,7 +2006,7 @@ pub(super) fn choose_shared_app(
     choose_read_only_app(
         window,
         page,
-        wide_static!("Choose an approved app, then verify with your security key."),
+        localized_wide!("Choose an approved app, then verify with your security key.", "Elige una aplicación autorizada y verifica el acceso con tu llave."),
     )
 }
 
@@ -1872,8 +2020,8 @@ pub(super) fn choose_shared_access(
     const VIEW: i32 = 101;
     const EDIT: i32 = 102;
     let buttons = [
-        task_button(VIEW, wide_static!("Open for viewing")),
-        task_button(EDIT, wide_static!("Request editing")),
+        task_button(VIEW, localized_wide!("Open for viewing", "Abrir en modo lectura")),
+        task_button(EDIT, localized_wide!("Request editing", "Solicitar edición")),
     ];
     let text = format!(
         "{}\n\nEditing requires approval from the main PC.",
@@ -1881,8 +2029,8 @@ pub(super) fn choose_shared_access(
     );
     task_dialog(
         window,
-        wide_static!("Mexasafe · Shared file"),
-        wide_static!("Choose access for this file"),
+        localized_wide!("Mexasafe · Shared file", "Mexasafe · Archivo compartido"),
+        localized_wide!("Choose access for this file", "Elige el acceso para este archivo"),
         &text,
         &buttons,
         false,
@@ -1901,7 +2049,7 @@ pub(super) fn choose_preview_app(
     choose_read_only_app(
         window,
         page,
-        wide_static!("Continue to hardware approval for read-only preview."),
+        localized_wide!("Continue to hardware approval for read-only preview.", "Autoriza con tu llave la vista previa de solo lectura."),
     )
 }
 
@@ -1914,16 +2062,16 @@ pub(super) fn choose_review_app(
         .iter()
         .map(|entry| {
             let access = if !entry.verified {
-                "None"
+                crate::window::home::tr("None", "Ninguno")
             } else if entry.editable {
-                "View and edit"
+                crate::window::home::tr("View and edit", "Ver y editar")
             } else {
-                "View only"
+                crate::window::home::tr("View only", "Solo lectura")
             };
             let status = if entry.verified {
-                "Verified at startup"
+                crate::window::home::tr("Verified at startup", "Verificada al iniciar")
             } else {
-                "Unavailable"
+                crate::window::home::tr("Unavailable", "No disponible")
             };
             [entry.label.as_str(), access, status]
         })
@@ -1945,23 +2093,23 @@ pub(super) fn choose_review_app(
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| page.entries.get(index))
             .map(|entry| Some(SharedAppChoice::Profile(entry.profile)))
-            .ok_or("Could not display the approved apps table."),
+            .ok_or(crate::window::home::tr("Could not display the approved apps table.", "No se pudo mostrar la tabla de aplicaciones autorizadas.")),
     }
 }
 
 fn review_discovered_apps(window: HWND, page: &profiles::Page) -> AppRequirementsAction {
     let access = |entry: &profiles::Entry| {
         if entry.edit_granted {
-            "View and edit"
+            crate::window::home::tr("View and edit", "Ver y editar")
         } else {
-            "View only"
+            crate::window::home::tr("View only", "Solo lectura")
         }
     };
     let table = AppTable {
         rows: page
             .entries
             .iter()
-            .map(|entry| [entry.label.as_str(), access(entry), "Configured"])
+            .map(|entry| [entry.label.as_str(), access(entry), crate::window::home::tr("Configured", "Configurada")])
             .collect(),
         more: page.more,
         review_request: true,
@@ -1976,8 +2124,8 @@ fn review_discovered_apps(window: HWND, page: &profiles::Page) -> AppRequirement
             Err(reason) => {
                 let _ = task_dialog(
                     window,
-                    wide_static!("Mexasafe · Approved apps"),
-                    wide_static!("Approved apps"),
+                    localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+                    localized_wide!("Approved apps", "Aplicaciones autorizadas"),
                     reason,
                     &[],
                     true,
@@ -1997,8 +2145,9 @@ fn review_discovered_apps(window: HWND, page: &profiles::Page) -> AppRequirement
                 else {
                     return AppRequirementsAction::Close;
                 };
-                let content = format!(
+                let content = localized_format!(
                     "App: {}\nAllowed access: {}\nProfile ID: {:032x}\n\nMexasafe checks the program and asks for your security key when the file opens.",
+                    "Aplicación: {}\nAcceso permitido: {}\nID de perfil: {:032x}\n\nMexasafe comprueba el programa y solicita la llave cuando se necesita autorización.",
                     entry.label,
                     access(entry),
                     u128::from_be_bytes(entry.profile.0),
@@ -2009,8 +2158,8 @@ fn review_discovered_apps(window: HWND, page: &profiles::Page) -> AppRequirement
                 }
                 let _ = task_dialog(
                     window,
-                    wide_static!("Mexasafe · Approved apps"),
-                    wide_static!("App details"),
+                    localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"),
+                    localized_wide!("App details", "Detalles de la aplicación"),
                     &content,
                     &[],
                     true,
@@ -2038,7 +2187,7 @@ fn show_app_table(window: HWND, table: &AppTable<'_>) -> Result<isize, &'static 
     // SAFETY: The aligned template and table live until the modal call returns.
     let choice = unsafe {
         if InitCommonControlsEx(&controls) == 0 {
-            return Err("Could not initialize the approved apps table.");
+            return Err(crate::window::home::tr("Could not initialize the approved apps table.", "No se pudo iniciar la tabla de aplicaciones autorizadas."));
         }
         DialogBoxIndirectParamW(
             GetModuleHandleW(null()),
@@ -2050,7 +2199,7 @@ fn show_app_table(window: HWND, table: &AppTable<'_>) -> Result<isize, &'static 
     };
     (choice >= 0)
         .then_some(choice)
-        .ok_or("Could not display the approved apps table.")
+        .ok_or(crate::window::home::tr("Could not display the approved apps table.", "No se pudo mostrar la tabla de aplicaciones autorizadas."))
 }
 
 const APP_TABLE_LIST: i32 = 1203;
@@ -2088,14 +2237,14 @@ unsafe extern "system" fn review_app_table(
                 let controls = [
                     (
                         wide_static!("STATIC"),
-                        wide_static!("Approved apps"),
+                        localized_wide!("Approved apps", "Aplicaciones autorizadas"),
                         0,
                         APP_TABLE_HEADING,
                         [12, 8, 280, 24],
                     ),
                     (
                         wide_static!("STATIC"),
-                        wide_static!("Vault settings · Selected file"),
+                        localized_wide!("Vault settings · Selected file", "Configuración · Archivo seleccionado"),
                         0,
                         APP_TABLE_SUBTITLE,
                         [12, 36, 310, 12],
@@ -2114,28 +2263,28 @@ unsafe extern "system" fn review_app_table(
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("View app details"),
+                        localized_wide!("View app details", "Ver detalles"),
                         WS_TABSTOP | WS_DISABLED,
                         IDOK,
                         [12, 181, 91, 20],
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("More apps…"),
+                        localized_wide!("More apps…", "Más aplicaciones…"),
                         WS_TABSTOP,
                         APP_TABLE_MORE,
                         [109, 181, 72, 20],
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("Review approval request"),
+                        localized_wide!("Review approval request", "Revisar solicitud"),
                         WS_TABSTOP | BS_OWNERDRAW as u32,
                         APP_TABLE_REQUEST,
                         [256, 179, 124, 24],
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("Close"),
+                        localized_wide!("Close", "Cerrar"),
                         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
                         IDCANCEL,
                         [187, 181, 63, 20],
@@ -2143,9 +2292,7 @@ unsafe extern "system" fn review_app_table(
                     (
                         wide_static!("STATIC"),
                         if table.review_request {
-                            wide_static!(
-                                "Mexasafe checks the program and your security key each time a protected file opens."
-                            )
+                            localized_wide!("Mexasafe checks the program and your security key each time a protected file opens.", "Mexasafe comprueba la aplicación y verifica el acceso a los archivos protegidos.")
                         } else {
                             wide_static!("")
                         },
@@ -2154,15 +2301,15 @@ unsafe extern "system" fn review_app_table(
                         [12, 164, 368, 13],
                     ),
                 ];
-                SetWindowTextW(window, wide_static!("Mexasafe · Approved apps"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Approved apps", "Mexasafe · Aplicaciones autorizadas"));
                 if !build_controls(window, &controls)
                     || !fill_detail_table(
                         window,
                         APP_TABLE_LIST,
                         [
-                            (wide_static!("App"), 172),
-                            (wide_static!("Allowed access"), 91),
-                            (wide_static!("Status"), 89),
+                            (localized_wide!("App", "Aplicación"), 172),
+                            (localized_wide!("Allowed access", "Acceso permitido"), 91),
+                            (localized_wide!("Status", "Estado"), 89),
                         ],
                         table.rows.iter().copied(),
                     )
@@ -2327,11 +2474,11 @@ fn choose_read_only_app(
         .map(|entry| entry.label.replace('&', "&&"))
         .collect();
     if page.more {
-        captions.push("Next page".into());
+        captions.push(crate::window::home::tr("Next page", "Página siguiente").into());
     }
     let choice = choose_option(
         window,
-        wide_static!("Choose protected app"),
+        localized_wide!("Choose protected app", "Elegir aplicación autorizada"),
         instruction,
         &captions,
         None,
@@ -2365,14 +2512,12 @@ pub(super) fn choose_database(
         .map(|entry| format!("{:032x}", u128::from_be_bytes(entry.resource.0)))
         .collect();
     if page.more {
-        captions.push("Next page".into());
+        captions.push(crate::window::home::tr("Next page", "Página siguiente").into());
     }
     let selected = choose_option(
         window,
-        wide_static!("Choose a protected database"),
-        wide_static!(
-            "Choose a database to review its permissions. Hardware approval is required to open it."
-        ),
+        localized_wide!("Choose a protected database", "Elegir base de datos protegida"),
+        localized_wide!("Choose a database to review its permissions. Hardware approval is required to open it.", "Elige una base de datos para revisar sus permisos. Para abrirla, autoriza el acceso con tu llave."),
         &captions,
         None,
     )?;
@@ -2391,8 +2536,8 @@ pub(super) fn choose_imported_file(
 ) -> Result<Option<usize>, &'static str> {
     choose_option(
         window,
-        wide_static!("Select a protected copy"),
-        wide_static!("Choose a file to check its app access."),
+        localized_wide!("Select a protected copy", "Seleccionar una copia protegida"),
+        localized_wide!("Choose a file to check its app access.", "Elige un archivo para revisar qué aplicaciones tienen acceso."),
         captions,
         None,
     )
@@ -2415,7 +2560,7 @@ pub(super) fn choose_option(
         .map(|(index, caption)| task_button(FIRST_CHOICE + index as i32, caption.as_ptr()))
         .collect();
     let current = selected.map(|index| FIRST_CHOICE + index as i32);
-    let next = task_button(CONTINUE_CHOICE, wide_static!("Continue"));
+    let next = task_button(CONTINUE_CHOICE, localized_wide!("Continue", "Continuar"));
     // Title the window like the other Mexasafe dialogs: "Mexasafe · <heading>".
     let title: Vec<u16> = "Mexasafe · "
         .encode_utf16()
@@ -2496,14 +2641,14 @@ pub(super) fn show_share_access_revoked(window: HWND, discarded: bool) {
         return;
     }
     let content = if discarded {
-        "The vault owner revoked access to this file. This session ended and unsaved changes were discarded.\n\nContact the vault owner to request access again."
+        crate::window::home::tr("The vault owner revoked access to this file. This session ended and unsaved changes were discarded.\n\nContact the vault owner to request access again.", "El propietario revocó el acceso. La sesión terminó y se descartaron los cambios sin guardar.\n\nContacta al propietario para volver a solicitar acceso.")
     } else {
-        "The vault owner revoked access to this file. This session ended.\n\nContact the vault owner to request access again."
+        crate::window::home::tr("The vault owner revoked access to this file. This session ended.\n\nContact the vault owner to request access again.", "El propietario revocó el acceso al archivo. La sesión terminó.\n\nContacta al propietario para volver a solicitar acceso.")
     };
     let _ = task_dialog_with_icon(
         window,
-        wide_static!("Mexasafe · Access unavailable"),
-        wide_static!("Access unavailable"),
+        localized_wide!("Mexasafe · Access unavailable", "Mexasafe · Acceso no disponible"),
+        localized_wide!("Access unavailable", "Acceso no disponible"),
         content,
         &[],
         true,
@@ -2547,7 +2692,7 @@ fn show_collection_setup(window: HWND, version: Option<[u8; 16]>) -> Result<bool
     };
     (result >= 0)
         .then_some(result == IDOK as isize)
-        .ok_or("Could not display folder setup.")
+        .ok_or(crate::window::home::tr("Could not display folder setup.", "No se pudo mostrar la configuración de la carpeta."))
 }
 
 unsafe extern "system" fn collection_setup_proc(
@@ -2573,16 +2718,16 @@ unsafe extern "system" fn collection_setup_proc(
                 let version = *(lparam as *const Option<[u8; 16]>);
                 let finished = version.is_some();
                 let details = version.map(|version| {
-                    format!("Committed version {:032x}", u128::from_be_bytes(version))
+                    localized_format!("Committed version {:032x}", "Versión confirmada {:032x}", u128::from_be_bytes(version))
                         .encode_utf16()
                         .chain([0])
                         .collect::<Vec<_>>()
                 });
-                SetWindowTextW(window, wide_static!("Mexasafe · Vault setup"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Vault setup", "Mexasafe · Configurar bóveda"));
                 let mut controls = vec![
                     (
                         label,
-                        wide_static!("✓  Create vault"),
+                        localized_wide!("✓  Create vault", "✓  Crear bóveda"),
                         SS_CENTER,
                         0,
                         [14, 12, 115, 16],
@@ -2590,9 +2735,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         label,
                         if finished {
-                            wide_static!("✓  Set up recovery")
+                            localized_wide!("✓  Set up recovery", "✓  Recuperación")
                         } else {
-                            wide_static!("2  Set up recovery")
+                            localized_wide!("2  Set up recovery", "2  Recuperación")
                         },
                         SS_CENTER,
                         if finished { 0 } else { CURRENT_STEP },
@@ -2600,7 +2745,7 @@ unsafe extern "system" fn collection_setup_proc(
                     ),
                     (
                         label,
-                        wide_static!("3  Finish"),
+                        localized_wide!("3  Finish", "3  Finalizar"),
                         SS_CENTER,
                         if finished { CURRENT_STEP } else { 0 },
                         [255, 12, 115, 16],
@@ -2609,9 +2754,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         label,
                         if finished {
-                            wide_static!("Folder setup complete")
+                            localized_wide!("Folder setup complete", "Carpeta configurada")
                         } else {
-                            wide_static!("Set up recovery")
+                            localized_wide!("Set up recovery", "Configurar recuperación")
                         },
                         SS_NOPREFIX,
                         HEADING,
@@ -2620,9 +2765,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         label,
                         if finished {
-                            wide_static!("✓  Offline recovery verified. First file protected.")
+                            localized_wide!("✓  Offline recovery verified. First file protected.", "✓  Kit verificado. Primer archivo protegido.")
                         } else {
-                            wide_static!("✓  Security key set up. Removing it locks the vault.")
+                            localized_wide!("✓  Security key set up. Removing it locks the vault.", "✓  Llave configurada. Retirarla bloquea la bóveda.")
                         },
                         SS_NOPREFIX,
                         0,
@@ -2638,9 +2783,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         label,
                         if finished {
-                            wide_static!("The original file stays outside vault protection")
+                            localized_wide!("The original file stays outside vault protection", "La bóveda no protege el archivo original")
                         } else {
-                            wide_static!("Offline recovery package")
+                            localized_wide!("Offline recovery package", "Paquete de recuperación sin conexión")
                         },
                         SS_NOPREFIX,
                         OPTION_HEADING,
@@ -2651,9 +2796,7 @@ unsafe extern "system" fn collection_setup_proc(
                         if let Some(details) = &details {
                             details.as_ptr()
                         } else {
-                            wide_static!(
-                                "Use your prepared package and separate unlock key to set up the Mexasafe folder."
-                            )
+                            localized_wide!("Use your prepared package and separate unlock key to set up the Mexasafe folder.", "Usa el paquete y la clave de desbloqueo guardada por separado para configurar la carpeta.")
                         },
                         SS_NOPREFIX,
                         0,
@@ -2662,9 +2805,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         button,
                         if finished {
-                            wide_static!("Close")
+                            localized_wide!("Close", "Cerrar")
                         } else {
-                            wide_static!("Back")
+                            localized_wide!("Back", "Atrás")
                         },
                         WS_TABSTOP,
                         IDCANCEL,
@@ -2673,9 +2816,9 @@ unsafe extern "system" fn collection_setup_proc(
                     (
                         button,
                         if finished {
-                            wide_static!("Open in File Explorer")
+                            localized_wide!("Open in File Explorer", "Abrir en el Explorador")
                         } else {
-                            wide_static!("Use recovery package")
+                            localized_wide!("Use recovery package", "Usar paquete")
                         },
                         WS_TABSTOP | BS_OWNERDRAW as u32,
                         IDOK,
@@ -2685,7 +2828,7 @@ unsafe extern "system" fn collection_setup_proc(
                 if !finished {
                     controls.push((
                         button,
-                        wide_static!("Prepare on custody PC"),
+                        localized_wide!("Prepare on custody PC", "Preparar en otro PC"),
                         WS_TABSTOP,
                         OFFLINE_HELP,
                         [99, 171, 122, 20],
@@ -2710,9 +2853,9 @@ unsafe extern "system" fn collection_setup_proc(
             WM_COMMAND if wparam as u16 as i32 == OFFLINE_HELP => {
                 let _ = task_dialog(
                     window,
-                    wide_static!("Mexasafe · Vault setup"),
-                    wide_static!("Prepare recovery media offline"),
-                    "On the custody PC, run the trusted Mexasafe utility with:\n\nvault-service.exe offline-recovery-ui\n\nUse the vault, custodian, recovery record, and key generation IDs from your deployment policy. Store the encrypted package and its binary unlock key on separate custody volumes. Return here to set up the Mexasafe folder.",
+                    localized_wide!("Mexasafe · Vault setup", "Mexasafe · Configurar bóveda"),
+                    localized_wide!("Prepare recovery media offline", "Preparar medios de recuperación sin conexión"),
+                    crate::window::home::tr("On the custody PC, run the trusted Mexasafe utility with:\n\nvault-service.exe offline-recovery-ui\n\nUse the vault, custodian, recovery record, and key generation IDs from your deployment policy. Store the encrypted package and its binary unlock key on separate custody volumes. Return here to set up the Mexasafe folder.", "En el equipo de custodia, ejecuta la utilidad de confianza de Mexasafe con este comando.\n\nvault-service.exe offline-recovery-ui\n\nUsa los ID de bóveda, custodio, registro de recuperación y generación de clave de tu política. Guarda el paquete cifrado y la clave binaria en unidades separadas. Vuelve aquí para configurar la carpeta."),
                     &[],
                     true,
                 );
@@ -2861,7 +3004,7 @@ pub(super) fn show_permission_report(window: HWND, report: &str) -> Result<(), &
         )
     };
     if result != IDCANCEL as isize {
-        return Err("Could not display the migration permission report.");
+        return Err(crate::window::home::tr("Could not display the migration permission report.", "No se pudo mostrar el informe de permisos de la migración."));
     }
     Ok(())
 }
@@ -2880,7 +3023,7 @@ unsafe extern "system" fn permission_dialog_proc(
                 let controls = [
                     (
                         wide_static!("STATIC"),
-                        wide_static!("Path · Item type · Windows security descriptor"),
+                        localized_wide!("Path · Item type · Windows security descriptor", "Ruta · Tipo · Descriptor de seguridad de Windows"),
                         0,
                         0,
                         [8, 8, 344, 16],
@@ -2898,13 +3041,13 @@ unsafe extern "system" fn permission_dialog_proc(
                     ),
                     (
                         wide_static!("BUTTON"),
-                        wide_static!("Back"),
+                        localized_wide!("Back", "Atrás"),
                         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
                         IDCANCEL,
                         [290, 176, 62, 16],
                     ),
                 ];
-                SetWindowTextW(window, wide_static!("Mexasafe · Review source permissions"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Review source permissions", "Mexasafe · Revisar permisos del origen"));
                 if !build_controls(window, &controls)
                     || SetDlgItemTextW(window, ENTRY_FIELD, lparam as *const u16) == 0
                 {
@@ -2931,7 +3074,7 @@ pub(super) fn enter_retention_minimum(window: HWND) -> Result<Option<u64>, &'sta
     enter_text(window, EntryPrompt::RetentionMinimum)?
         .map(|text| {
             text.parse()
-                .map_err(|_| "Could not read the retention minimum.")
+                .map_err(|_| crate::window::home::tr("Could not read the retention minimum.", "No se pudo leer el mínimo de versiones que se conservarán."))
         })
         .transpose()
 }
@@ -2944,7 +3087,7 @@ pub(super) fn enter_purge_boundary(
     enter_text(window, EntryPrompt::PurgeBoundary { first, last })?
         .map(|text| {
             text.parse()
-                .map_err(|_| "Could not read the revision to keep.")
+                .map_err(|_| crate::window::home::tr("Could not read the revision to keep.", "No se pudo leer la versión que se conservará."))
         })
         .transpose()
 }
@@ -2957,15 +3100,15 @@ pub(super) fn enter_collection_restore_revision(
     enter_text(window, EntryPrompt::RestoreRevision { first, last })?
         .map(|text| {
             text.parse()
-                .map_err(|_| "Could not read the revision to restore.")
+                .map_err(|_| crate::window::home::tr("Could not read the revision to restore.", "No se pudo leer la versión que se restaurará."))
         })
         .transpose()
 }
 
 fn enter_text(window: HWND, prompt: EntryPrompt) -> Result<Option<String>, &'static str> {
-    let template = EntryDialogTemplate::new(300, 102);
+    let template = EntryDialogTemplate::new(300, 126);
     if ENTRY.with(|entry| entry.borrow().is_some()) {
-        return Err("An input dialog is already open.");
+        return Err(crate::window::home::tr("An input dialog is already open.", "Ya hay una ventana de entrada abierta."));
     }
     ENTRY.with(|entry| entry.replace(Some(EntryState { prompt, text: None })));
     // SAFETY: The template is DWORD aligned. The three zero words denote the
@@ -2982,10 +3125,10 @@ fn enter_text(window: HWND, prompt: EntryPrompt) -> Result<Option<String>, &'sta
     let text = ENTRY.with(|entry| entry.take().and_then(|state| state.text));
     match result {
         result if result == IDOK as isize => {
-            text.map(Some).ok_or("Could not read the dialog input.")
+            text.map(Some).ok_or(crate::window::home::tr("Could not read the dialog input.", "No se pudo leer el dato ingresado."))
         }
         result if result == IDCANCEL as isize => Ok(None),
-        _ => Err("Could not display the input dialog."),
+        _ => Err(crate::window::home::tr("Could not display the input dialog.", "No se pudo mostrar la ventana de entrada.")),
     }
 }
 
@@ -3028,6 +3171,17 @@ unsafe extern "system" fn entry_dialog_proc(
                         return 1;
                     }
                     SetDlgItemTextW(window, ENTRY_STATUS, state.prompt.labels().2);
+                    // Return keyboard focus without discarding the user's text.
+                    // Announce the correction, never the contents of the field.
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                        GetDlgItem(window, ENTRY_FIELD),
+                    );
+                    windows_sys::Win32::UI::Accessibility::NotifyWinEvent(
+                        EVENT_OBJECT_LIVEREGIONCHANGED,
+                        GetDlgItem(window, ENTRY_STATUS),
+                        OBJID_CLIENT,
+                        0,
+                    );
                     1
                 }
                 WM_COMMAND if wparam as u16 == IDCANCEL as u16 => {
@@ -3048,7 +3202,7 @@ fn build_entry_controls(window: HWND, prompt: EntryPrompt) -> bool {
     let (title, description, _) = prompt.labels();
     let range = if let EntryPrompt::RestoreRevision { first, last } = prompt {
         Some(
-            format!("Enter a retained revision from {first} through {last}.")
+            localized_format!("Enter a retained revision from {first} through {last}.", "Ingresa una versión conservada entre {first} y {last}.")
                 .encode_utf16()
                 .chain([0])
                 .collect::<Vec<_>>(),
@@ -3058,34 +3212,34 @@ fn build_entry_controls(window: HWND, prompt: EntryPrompt) -> bool {
     };
     let description = range.as_ref().map_or(description, |range| range.as_ptr());
     let controls = [
-        (wide_static!("STATIC"), description, 0, 0, [8, 8, 284, 18]),
+        (wide_static!("STATIC"), description, 0, 0, [8, 8, 284, 30]),
         (
             wide_static!("EDIT"),
             wide_static!(""),
             WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
             ENTRY_FIELD,
-            [8, 30, 284, 14],
+            [8, 42, 284, 14],
         ),
         (
             wide_static!("STATIC"),
             wide_static!(""),
             0,
             ENTRY_STATUS,
-            [8, 52, 284, 16],
+            [8, 64, 284, 28],
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Continue"),
+            localized_wide!("Continue", "Continuar"),
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
             IDOK,
-            [162, 76, 62, 16],
+            [162, 100, 62, 16],
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Cancel"),
+            localized_wide!("Cancel", "Cancelar"),
             WS_TABSTOP,
             IDCANCEL,
-            [230, 76, 62, 16],
+            [230, 100, 62, 16],
         ),
     ];
     if !build_controls(window, &controls) {
@@ -3180,13 +3334,13 @@ fn pick_paths(
     // SAFETY: The dialog runs on the UI thread. Apartment balances successful
     // initialization after the shell objects have been released.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() }
-        .map_err(|_| "Could not prepare the Windows file selection.")?;
+        .map_err(|_| crate::window::home::tr("Could not prepare the Windows file selection.", "No se pudo preparar el selector de archivos de Windows."))?;
     let _apartment = Apartment;
     // SAFETY: The COM apartment is active and window belongs to this caller.
     // The dialog supplies a terminated filesystem path allocated by COM.
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
-            .map_err(|_| "Could not open the Windows file selection.")?;
+            .map_err(|_| crate::window::home::tr("Could not open the Windows file selection.", "No se pudo abrir el selector de archivos de Windows."))?;
         let options = FOS_FORCEFILESYSTEM
             | FOS_PATHMUSTEXIST
             | FOS_DONTADDTORECENT
@@ -3210,7 +3364,7 @@ fn pick_paths(
                 .and_then(|()| {
                     dialog.SetFileTypes(&[filter])
                 })
-                .map_err(|_| "Could not configure the executable picker.")?;
+                .map_err(|_| crate::window::home::tr("Could not configure the executable picker.", "No se pudo configurar el selector de programas."))?;
         }
         if let Some((folder, protected)) = start {
             if protected {
@@ -3218,15 +3372,15 @@ fn pick_paths(
             }
             let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
             let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None)
-                .map_err(|_| "Could not open the protected folder.")?;
+                .map_err(|_| crate::window::home::tr("Could not open the protected folder.", "No se pudo abrir la carpeta protegida."))?;
             dialog
                 .SetFolder(&item)
-                .map_err(|_| "Could not open the protected folder.")?;
+                .map_err(|_| crate::window::home::tr("Could not open the protected folder.", "No se pudo abrir la carpeta protegida."))?;
         }
         dialog
             .SetOptions(options)
             .and_then(|()| dialog.SetTitle(title))
-            .map_err(|_| "Could not configure the Windows file selection.")?;
+            .map_err(|_| crate::window::home::tr("Could not configure the Windows file selection.", "No se pudo configurar el selector de archivos de Windows."))?;
         // A second picker in a row opens behind other windows once the first
         // has returned focus elsewhere; reclaim it for the owner first.
         SetForegroundWindow(window);
@@ -3237,31 +3391,31 @@ fn pick_paths(
         {
             return Ok(None);
         }
-        selected.map_err(|_| "Could not read the selected local path.")?;
+        selected.map_err(|_| crate::window::home::tr("Could not read the selected local path.", "No se pudo leer la ruta local elegida."))?;
         let mut paths = Vec::new();
         if multiple {
             let items = dialog
                 .GetResults()
-                .map_err(|_| "Could not read the selected files.")?;
+                .map_err(|_| crate::window::home::tr("Could not read the selected files.", "No se pudieron leer los archivos elegidos."))?;
             let count = items
                 .GetCount()
-                .map_err(|_| "Could not read the selected files.")?;
+                .map_err(|_| crate::window::home::tr("Could not read the selected files.", "No se pudieron leer los archivos elegidos."))?;
             if !(1..=8).contains(&count) {
-                return Err("Select up to eight files for one import.");
+                return Err(crate::window::home::tr("Select up to eight files for one import.", "Elige hasta ocho archivos por importación."));
             }
             paths
                 .try_reserve_exact(count as usize)
-                .map_err(|_| "Could not prepare the selection.")?;
+                .map_err(|_| crate::window::home::tr("Could not prepare the selection.", "No se pudo preparar la selección."))?;
             for index in 0..count {
                 let item = items
                     .GetItemAt(index)
-                    .map_err(|_| "Could not read a selected file.")?;
+                    .map_err(|_| crate::window::home::tr("Could not read a selected file.", "No se pudo leer uno de los archivos elegidos."))?;
                 paths.push(selected_path(&item, false)?);
             }
         } else {
             let item = dialog
                 .GetResult()
-                .map_err(|_| "Could not read the selected local path.")?;
+                .map_err(|_| crate::window::home::tr("Could not read the selected local path.", "No se pudo leer la ruta local elegida."))?;
             paths.push(selected_path(&item, folder)?);
         }
         Ok(Some(paths))
@@ -3279,7 +3433,7 @@ fn selected_path(
     let result = unsafe {
         let path = item
             .GetDisplayName(SIGDN_FILESYSPATH)
-            .map_err(|_| "Could not read the selected local path.")?;
+            .map_err(|_| crate::window::home::tr("Could not read the selected local path.", "No se pudo leer la ruta local elegida."))?;
         let text = OsString::from_wide(path.as_wide()).into_string();
         CoTaskMemFree(Some(path.as_ptr().cast()));
         text

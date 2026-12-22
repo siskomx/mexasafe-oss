@@ -202,6 +202,16 @@ pub(in crate::host) fn media_save_fixture_enabled() -> bool {
     })
 }
 
+// Only a deliberately marked test installation can simulate a new device.
+pub(in crate::host) fn replacement_fixture() -> Option<&'static Mutex<SoftwareAuthenticator>> {
+    let (stage, root) = disposable_stage().ok()?;
+    let (active, key) = PRESENCE_CONTROL.get()?;
+    (active == &root && stage.join(SETUP_LAYOUT_MARKER).is_file()
+        && stage.join("enable-folder-first-import-fixture").is_file()
+        && stage.join("enable-replacement-key-fixture").is_file()
+        && !root.join(MILESTONE_3_KEY_MARKER).is_file()).then_some(key.as_ref())
+}
+
 fn disposable_stage() -> io::Result<(PathBuf, PathBuf)> {
     let executable = std::env::current_exe()?;
     let stage = executable.parent().ok_or_else(untrusted)?;
@@ -384,6 +394,20 @@ fn prepare(stage: &Path, root: &Path) -> io::Result<Configuration> {
                     return Err(io::Error::other(
                         "unexpected folder-first fixture credential",
                     ));
+                }
+                return assemble_with_presence_samples(policy, root, authenticator);
+            }
+            Err(crate::auth::ledger::Error::Revoked) if setup_layout
+                && stage.join("enable-replacement-key-fixture").is_file() => {
+                // None leaves the revoked record locked. Never enroll over a tombstone.
+                if let Some(id) = ledger.reconcile_credential(principal, credential).map_err(fixture_error)? {
+                    let current = ledger.current(id).map_err(fixture_error)?;
+                    authenticator = SoftwareAuthenticator::replacement_key(
+                        current.credential.recipient(), rp_id, &ledger.folder_first_fixture_seed());
+                    let input = current.credential.request([1; 32]).map_err(fixture_error)?.prf_input();
+                    if !authenticator.restore_fixture_counter(&current, input) {
+                        return Err(untrusted());
+                    }
                 }
                 return assemble_with_presence_samples(policy, root, authenticator);
             }

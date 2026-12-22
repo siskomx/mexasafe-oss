@@ -14,7 +14,7 @@ pub(super) use office_fixture::{
     milestone_3_attestation, milestone_3_authenticator, milestone_3_capture_hold,
     permits_media_fixture_approval,
     poll_office_fixture_control, report_office_fixture_failure, report_office_fixture_saves,
-    setup_layout_fixture_enabled,
+    replacement_fixture, setup_layout_fixture_enabled,
 };
 pub(super) use vault_maintenance::{
     backup_vault, complete_database_audit, discard_restore_material, export_database_audit,
@@ -171,7 +171,7 @@ fn startup_policy() -> io::Result<Policy> {
             .as_deref()
             .unwrap_or(std::str::from_utf8(&bytes).map_err(|_| untrusted())?);
         let edited = with_protected_sharing(&key, rows, edited);
-        return bind_release_policy(&key, edited);
+        bind_release_policy(&key, edited)
     }
     #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
     active_policy(&key)

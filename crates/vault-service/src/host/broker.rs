@@ -1144,6 +1144,21 @@ impl Broker {
                         }
                         Command::ProtectedHistory { id, request } => {
                             use broker::protected_history::Action;
+                            if let Action::Browse { directory: _directory, retained: _retained, offset: _offset } = request.action {
+                                #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+                                let result = (|| {
+                                    let owner = launch.execution();
+                                    if !protected_opens.owns(request.mount, owner) {
+                                        return Err(Refusal::Denied);
+                                    }
+                                    let (mount, _) = runtime.live_protected_mount(request.mount.session).ok_or(Refusal::Denied)?;
+                                    mount.history_contents(owner, _directory, _retained, _offset)
+                                        .map_err(protected_restore::review_refusal)
+                                })();
+                                #[cfg(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)))]
+                                let result = Err(Refusal::Unavailable);
+                                return ReplyFrame::HistoryContents(broker::protected_history::encode_contents(id, result));
+                            }
                             if let Action::List {
                                 path: _path,
                                 before: _before,
@@ -4273,10 +4288,29 @@ fn discover_protected_policy(
     {
         return Err(Refusal::Denied);
     }
+    if request.index == broker::protected_policy::FEATURES_INDEX {
+        // This is a display hint after the same caller/vault checks as the
+        // policy rows. Each operation independently checks its own grants.
+        let catalog = &settings.folder.as_ref().ok_or(Refusal::Unavailable)?.catalog;
+        return Ok(Some(Row::Features(broker::protected_policy::Features {
+            sharing: settings.shared_hosts.contains_key(&vault)
+                || catalog.shared_enrollments.contains_key(&(principal, vault))
+                || catalog.hosted_share_recipients.contains_key(&(principal, vault))
+                || catalog.hosted_share_owners.iter().any(|((id, _), (owner, _))|
+                    *id == vault && *owner == principal)
+                || scopes.local_shares.keys().any(|(owner, recipient, _)|
+                    *owner == principal || *recipient == principal),
+            database: !scopes.databases.is_empty() || !scopes.postgres.is_empty()
+                || !scopes.database_setups.is_empty() || !scopes.postgres_setups.is_empty(),
+            sql_server: !scopes.sql_server.is_empty() || !scopes.sql_server_setups.is_empty(),
+            directory: settings.managed_directory_reviews.contains_key(&vault),
+            audit: settings.managed_audit_bindings.contains_key(&vault),
+        })));
+    }
     let mut index = request.index as usize;
     for (&(id, collection), path) in &settings.protected_mount_paths {
-        if id != vault || !scopes.first_imports.get(&collection)
-            .is_some_and(|scope| scope.operator == principal)
+        if id != vault || scopes.first_imports.get(&collection)
+            .is_none_or(|scope| scope.operator != principal)
             || !authority.document_setup_assigned(principal, vault, collection)
                 .map_err(|_| Refusal::Unavailable)?
         {

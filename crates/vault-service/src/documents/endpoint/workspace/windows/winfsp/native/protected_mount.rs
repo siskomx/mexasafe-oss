@@ -1,7 +1,9 @@
 //! WinFsp callbacks for an unlocked protected folder on the normal desktop.
 
 mod hosting;
+mod upkeep;
 pub(crate) use hosting::MountedShare;
+use upkeep::{Room, Upkeep, lock_briefly, sealed_bytes, unsaved_bytes};
 
 use std::{
     collections::BTreeMap,
@@ -22,11 +24,12 @@ use vault_protocol::document::{MAX_NAMED_WORKSPACE_STREAM_BYTES, edit_buffer::Ed
 use windows_sys::{
     Wdk::Storage::FileSystem::{
         FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-        FILE_OPEN_NO_RECALL,
+        FILE_OPEN_FOR_FREE_SPACE_QUERY, FILE_OPEN_NO_RECALL,
     },
     Win32::{
         Foundation::{
             NTSTATUS, STATUS_ACCESS_DENIED, STATUS_DELETE_PENDING, STATUS_DIRECTORY_NOT_EMPTY,
+            STATUS_DISK_FULL,
             STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER,
             STATUS_IO_DEVICE_ERROR, STATUS_NOT_A_DIRECTORY, STATUS_NOT_SUPPORTED,
             STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS,
@@ -82,8 +85,10 @@ const SET_BASIC_INFO: u32 = 15;
 pub(crate) struct ProtectedMount {
     mount: NonNull<c_void>,
     _state: Arc<Mutex<MountedFolder>>,
+    unsaved: Arc<std::sync::atomic::AtomicBool>,
+    upkeep: Option<Upkeep>,
     share_lifetime: Arc<std::sync::atomic::AtomicBool>,
-    _parent_path: Vec<u16>,
+    _volume: Vec<u16>,
     _ancestors: Vec<File>,
     path_operator: LaunchIdentity,
     original_path: PathBuf,
@@ -125,8 +130,8 @@ impl Drop for StopMountHold {
 
 impl MountedStopReview {
     pub(crate) fn hold(&self) -> Result<StopMountHold, DocumentError> {
-        let mut mount = self.state.try_lock()
-            .map_err(|_| vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount = lock_briefly(&self.state)
+            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         mount.require_stop_idle()?;
         if mount.folder.mounted_store().1.review_stop_tree()? != self.tree {
             return Err(DocumentError::StaleVersion);
@@ -152,6 +157,23 @@ impl MountedStopReview {
 }
 
 impl MountedFileRestore {
+    pub(crate) fn apply_folder(
+        &self,
+        current: impl Fn() -> bool,
+        publish: impl FnOnce(crate::documents::protected_folder::FolderPublication<'_>) -> Result<Head, DocumentError>,
+    ) -> Result<Head, DocumentError> {
+        let mut mount = self.state.lock().map_err(|_| DocumentError::InvalidLocation)?;
+        if !self.review.whole_folder() || mount.stop_hold || !mount.handles.is_empty() || !mount.nodes.is_empty() {
+            return Err(vault_core::storage::sqlite::Error::CollectionBusy.into());
+        }
+        let (_, mut store) = mount.folder.mounted_store();
+        if !store.route.is_empty() || store.key.identity() != self.scope.collection {
+            return Err(DocumentError::InvalidLocation);
+        }
+        let prepared = store.prepare_folder_recovery(&self.review, current)?;
+        publish(prepared)
+    }
+
     pub(crate) fn apply(
         &self,
         check: impl FnMut() -> io::Result<()>,
@@ -210,11 +232,8 @@ impl ProtectedMount {
                 }
             })
             .map_err(|_| ("winfsp-protected-operator", STATUS_ACCESS_DENIED))??;
-        let parent_path = wide_local_path(
-            path.parent()
-                .ok_or(("winfsp-protected-path", STATUS_INVALID_PARAMETER))?,
-        )
-        .map_err(|_| ("winfsp-protected-parent", STATUS_INVALID_PARAMETER))?;
+        let volume = super::volume_root(path)
+            .map_err(|_| ("winfsp-protected-parent", STATUS_INVALID_PARAMETER))?;
         let original_path = path.to_owned();
         let path = wide_local_path(path)
             .map_err(|_| ("winfsp-protected-path", STATUS_INVALID_PARAMETER))?;
@@ -231,7 +250,10 @@ impl ProtectedMount {
                 .collect();
         let volume_serial =
             next_volume_serial().map_err(|_| ("winfsp-volume-serial", STATUS_IO_DEVICE_ERROR))?;
+        let unsaved = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let state = Arc::new(Mutex::new(MountedFolder {
+            unsaved: Arc::clone(&unsaved),
+            room: Room::default(),
             authority,
             execution,
             origin: ProtectedOrigin::new(programs, logon, operator),
@@ -241,6 +263,7 @@ impl ProtectedMount {
             nodes: BTreeMap::new(),
             ids: BTreeMap::new(),
             next_handle: 1,
+            changes: RecentChanges::default(),
             stop_hold: false,
         }));
         let mut mount = null_mut();
@@ -254,7 +277,7 @@ impl ProtectedMount {
                     null(),
                     objects.as_ptr(),
                     mount_point.as_ptr(),
-                    parent_path.as_ptr(),
+                    volume.as_ptr(),
                     volume_serial,
                     callback,
                     Arc::as_ptr(&state).cast(),
@@ -275,15 +298,28 @@ impl ProtectedMount {
                 status,
             ));
         }
-        Ok(Self {
+        let mut mounted = Self {
             mount: NonNull::new(mount).ok_or(("winfsp-mount-handle", STATUS_IO_DEVICE_ERROR))?,
             _state: state,
+            unsaved,
+            upkeep: None,
             share_lifetime: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            _parent_path: parent_path,
+            _volume: volume,
             _ancestors: ancestors,
             path_operator,
             original_path,
-        })
+        };
+        // Dropping `mounted` on failure removes the mount again.
+        mounted.upkeep = Some(
+            Upkeep::start(Arc::clone(&mounted._state))
+                .map_err(|_| ("protected-folder-upkeep", STATUS_IO_DEVICE_ERROR))?,
+        );
+        Ok(mounted)
+    }
+
+    /// An app closed a file whose changes are not sealed yet.
+    pub(crate) fn unsaved_changes(&self) -> bool {
+        self.unsaved.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub(crate) fn review_file_restore(
@@ -293,10 +329,8 @@ impl ProtectedMount {
         current: u64,
         retained: u64,
     ) -> Result<MountedFileRestore, DocumentError> {
-        let mut mount = self
-            ._state
-            .try_lock()
-            .map_err(|_| vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount = lock_briefly(&self._state)
+            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) {
             return Err(DocumentError::InvalidLocation);
@@ -329,7 +363,7 @@ impl ProtectedMount {
                 credential,
                 review: review.digest(),
             },
-            path: self.original_path.join(path),
+            path: if review.whole_folder() { self.original_path.clone() } else { self.original_path.join(path) },
             review,
             state: Arc::clone(&self._state),
         })
@@ -337,8 +371,8 @@ impl ProtectedMount {
 
     pub(crate) fn review_stop_folder(&self, caller: ExecutionIdentity) -> Result<MountedStopReview, StopReviewError> {
         let review = (|| {
-            let mut mount = self._state.try_lock()
-                .map_err(|_| vault_core::storage::sqlite::Error::CollectionBusy)?;
+            let mut mount = lock_briefly(&self._state)
+                .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
             let execution = mount.execution;
             if !caller.same_sign_in(execution) {
                 return Err(DocumentError::InvalidLocation);
@@ -372,16 +406,39 @@ impl ProtectedMount {
         Ok(review)
     }
 
+    pub(crate) fn history_contents(
+        &self,
+        caller: ExecutionIdentity,
+        path: &str,
+        retained: u64, offset: u32,
+    ) -> Result<vault_protocol::broker::protected_history::Contents, DocumentError> {
+        let mut mount = lock_briefly(&self._state)
+            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let execution = mount.execution;
+        if !caller.same_sign_in(execution) {
+            return Err(DocumentError::InvalidLocation);
+        }
+        let authority = Arc::clone(&mount.authority);
+        let (target, store) = mount.folder.mounted_store();
+        let check = || {
+            authority
+                .deliver_folder_metadata(execution, target, || ())
+                .map_err(DocumentError::Authority)
+        };
+        check()?;
+        let page = store.history_contents(path, retained, offset)?;
+        check()?;
+        Ok(page)
+    }
+
     pub(crate) fn file_history(
         &self,
         caller: ExecutionIdentity,
         path: &str,
         before: Option<u64>,
     ) -> Result<vault_protocol::broker::protected_history::Page, DocumentError> {
-        let mut mount = self
-            ._state
-            .try_lock()
-            .map_err(|_| vault_core::storage::sqlite::Error::CollectionBusy)?;
+        let mut mount = lock_briefly(&self._state)
+            .ok_or(vault_core::storage::sqlite::Error::CollectionBusy)?;
         let execution = mount.execution;
         if !caller.same_sign_in(execution) {
             return Err(DocumentError::InvalidLocation);
@@ -399,6 +456,27 @@ impl ProtectedMount {
         Ok(page)
     }
 
+    pub(crate) fn low_capacity(&self, caller: ExecutionIdentity) -> bool {
+        let Ok(mut mount) = self._state.try_lock() else { return false };
+        let execution = mount.execution;
+        if !caller.same_sign_in(execution) { return false; }
+        let authority = Arc::clone(&mount.authority);
+        let (target, store) = mount.folder.mounted_store();
+        if authority.deliver_folder_metadata(execution, target, || ()).is_err() {
+            return false;
+        }
+        let Ok(usage) = store.store.quota_usage() else { return false };
+        let low = [usage.objects, usage.manifests, usage.commits].iter()
+            .any(|budget| budget.limit.saturating_sub(budget.used) <= budget.limit / 10);
+        low && authority.deliver_folder_metadata(execution, target, || ()).is_ok()
+    }
+
+    pub(crate) fn recent_bulk_change(&self) -> bool {
+        self._state.try_lock().is_ok_and(|mount| {
+            mount.changes.last_burst.is_some_and(|seen| seen.elapsed().as_secs() < 60)
+        })
+    }
+
     pub(crate) fn is_alive(&self) -> bool {
         // SAFETY: the native pointer remains live while self is borrowed.
         unsafe { mx_winfsp_alive(self.mount.as_ptr()) != 0 }
@@ -407,6 +485,20 @@ impl ProtectedMount {
 
 impl Drop for ProtectedMount {
     fn drop(&mut self) {
+        drop(self.upkeep.take());
+        if self.unsaved_changes()
+            && let Ok(mut folder) = self._state.lock()
+        {
+            // A lock already ended access, but another kind of stop may not have.
+            folder.save_waiting();
+            if self.unsaved_changes() {
+                crate::host::publish_protected_storage(
+                    folder.folder.session(),
+                    "save-lost",
+                    "locked-before-saving",
+                );
+            }
+        }
         self.share_lifetime
             .store(false, std::sync::atomic::Ordering::Release);
         // SAFETY: the unique owner stops and joins dispatch before dropping state.
@@ -440,6 +532,17 @@ unsafe extern "C" fn callback(
         .run(request, result, arrival)
         .err()
         .unwrap_or(STATUS_SUCCESS);
+    if status == STATUS_SUCCESS && counts_as_change(request.operation, request.options)
+        && let Some(handle) = state.handles.get(&request.handle).copied()
+    {
+        state.changes.observe(handle.id, std::time::Instant::now());
+    }
+    if !matches!(request.operation, LOOKUP | INSPECT | READ | WRITE | LIST) {
+        state.room.forget();
+    }
+    if matches!(request.operation, FLUSH | CLEANUP | CLOSE) {
+        state.note_unsaved((status != STATUS_SUCCESS).then_some(status));
+    }
     #[cfg(test)]
     if std::env::var_os("MEXASAFE_PROTECTED_TRACE").is_some() {
         eprintln!(
@@ -523,6 +626,32 @@ impl Node {
     }
 }
 
+/// Count distinct nodes, not write calls. Large sequential writes to one
+/// document should not trigger a bulk change warning.
+/// Operations that ransomware needs. Cleanup with option 1 deletes a file that
+/// was opened with delete-on-close, which never sends `SET_DELETE`.
+fn counts_as_change(operation: u32, options: u32) -> bool {
+    matches!(operation, WRITE | RESIZE | RENAME | SET_DELETE)
+        || operation == CLEANUP && options == 1
+}
+
+#[derive(Default)]
+struct RecentChanges {
+    nodes: std::collections::BTreeMap<u32, std::time::Instant>,
+    last_burst: Option<std::time::Instant>,
+}
+
+impl RecentChanges {
+    fn observe(&mut self, id: u32, now: std::time::Instant) {
+        self.nodes.retain(|_, seen| now.duration_since(*seen).as_secs() < 30);
+        self.nodes.insert(id, now);
+        if self.nodes.len() >= 50 {
+            self.last_burst = Some(now);
+            self.nodes.clear();
+        }
+    }
+}
+
 struct MountedFolder {
     authority: Arc<Coordinator>,
     execution: ExecutionIdentity,
@@ -533,7 +662,10 @@ struct MountedFolder {
     nodes: BTreeMap<u32, Node>,
     ids: BTreeMap<[u8; 16], u32>,
     next_handle: u64,
+    changes: RecentChanges,
     stop_hold: bool,
+    room: Room,
+    unsaved: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl MountedFolder {
@@ -603,7 +735,9 @@ impl MountedFolder {
             let options = request.options & 0x00ff_ffff;
             // Office requests no-recall on temporary files. The encrypted
             // collection is already local, so these opens never recall data.
-            if unsupported_collection_open_options(options & !FILE_OPEN_NO_RECALL) != 0 {
+            // Windows marks the folder open of a free-space check.
+            let ignored = FILE_OPEN_NO_RECALL | FILE_OPEN_FOR_FREE_SPACE_QUERY;
+            if unsupported_collection_open_options(options & !ignored) != 0 {
                 return Err(STATUS_NOT_SUPPORTED);
             }
             if options & FILE_DELETE_ON_CLOSE != 0
@@ -616,6 +750,8 @@ impl MountedFolder {
                 (FILE_OPEN, false, Some(entry)) => Some(entry.target),
                 (FILE_OPEN, false, None) => return Err(STATUS_OBJECT_NAME_NOT_FOUND),
                 (FILE_CREATE, false, None) => {
+                    let needed = unsaved_bytes(&self.nodes, None).saturating_add(1);
+                    self.room.require(&store, needed)?;
                     let change = if options & FILE_DIRECTORY_FILE != 0 {
                         Change::NewDirectory(path)
                     } else {
@@ -680,10 +816,18 @@ impl MountedFolder {
             .handles
             .get(&request.handle)
             .ok_or(STATUS_INVALID_HANDLE)?;
+        // Changes that apps have written but the vault has not sealed.
+        let others = match request.operation {
+            WRITE | RESIZE | SET_BASIC_INFO => unsaved_bytes(&self.nodes, Some(handle.id)),
+            RENAME => unsaved_bytes(&self.nodes, None),
+            _ => 0,
+        };
         let node = self
             .nodes
             .get_mut(&handle.id)
             .ok_or(STATUS_INVALID_HANDLE)?;
+        // Every save writes a complete new version, so reserve all of it.
+        let version = |length: u64| others.saturating_add(sealed_bytes(length));
         match request.operation {
             INSPECT | GET_SECURITY => authority
                 .deliver_folder_metadata(execution, target, || {
@@ -785,6 +929,8 @@ impl MountedFolder {
                 };
                 // SAFETY: the provider supplies the synchronous transfer input.
                 let bytes = unsafe { slice::from_raw_parts(request.buffer, amount) };
+                let end = offset.saturating_add(amount as u64).max(buffer.len());
+                self.room.require(&store, version(end))?;
                 buffer.seek(SeekFrom::Start(offset)).map_err(io_status)?;
                 buffer.write_all(bytes).map_err(io_status)?;
                 node.modified |= amount != 0;
@@ -796,6 +942,10 @@ impl MountedFolder {
             RESIZE => {
                 require_access(handle, FILE_WRITE_DATA)?;
                 let buffer = node.stage(&store, &self.staging, current)?;
+                // Apps empty a file before writing it again. Ask for the old
+                // size too, so that a full vault refuses before the file is empty.
+                self.room
+                    .require(&store, version(request.offset.max(buffer.len())))?;
                 if request.options == 0 || request.offset < buffer.len() {
                     buffer.set_len(request.offset).map_err(io_status)?;
                     node.modified = true;
@@ -819,6 +969,7 @@ impl MountedFolder {
                 if request.options > 1 {
                     return Err(STATUS_NOT_SUPPORTED);
                 }
+                self.room.require(&store, others.saturating_add(1))?;
                 flush(node, &mut store, &authority, execution, target)?;
                 let source = node
                     .path
@@ -900,7 +1051,8 @@ impl MountedFolder {
                 require_access(handle, FILE_WRITE_ATTRIBUTES)?;
                 let time =
                     LastWriteTime::from_ticks(request.offset).ok_or(STATUS_INVALID_PARAMETER)?;
-                node.stage(&store, &self.staging, current)?;
+                let length = node.stage(&store, &self.staging, current)?.len();
+                self.room.require(&store, version(length))?;
                 node.time = Some(time);
                 node.modified = true;
                 node.info(request, response, request.handle, handle.id);
@@ -916,7 +1068,7 @@ impl MountedFolder {
             && self
                 .nodes
                 .get(&handle.id)
-                .is_some_and(|node| !node.modified)
+                .is_some_and(|node| !node.modified || node.path.is_none())
         {
             self.nodes.remove(&handle.id);
         }
@@ -1054,10 +1206,10 @@ fn renamed_path(path: &str, source: &str, destination: &str) -> Option<String> {
 }
 
 fn io_status(error: io::Error) -> NTSTATUS {
-    if error.kind() == io::ErrorKind::PermissionDenied {
-        STATUS_ACCESS_DENIED
-    } else {
-        STATUS_IO_DEVICE_ERROR
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => STATUS_ACCESS_DENIED,
+        io::ErrorKind::StorageFull => STATUS_DISK_FULL,
+        _ => STATUS_IO_DEVICE_ERROR,
     }
 }
 
@@ -1068,6 +1220,10 @@ fn document_status(error: DocumentError) -> NTSTATUS {
         DocumentError::NameOccupied => STATUS_OBJECT_NAME_COLLISION,
         DocumentError::DirectoryNotEmpty => STATUS_DIRECTORY_NOT_EMPTY,
         DocumentError::InvalidLocation => STATUS_INVALID_PARAMETER,
+        DocumentError::Storage(vault_core::storage::sqlite::Error::QuotaExceeded(_)) => {
+            STATUS_DISK_FULL
+        }
+        error if error.storage_full() => STATUS_DISK_FULL,
         _ => STATUS_IO_DEVICE_ERROR,
     }
 }
@@ -1075,6 +1231,15 @@ fn document_status(error: DocumentError) -> NTSTATUS {
 #[cfg(test)]
 mod tests {
     use std::{fs, process::Command};
+
+    #[test]
+    fn delete_on_close_counts_as_a_change() {
+        use super::*;
+
+        assert!(counts_as_change(CLEANUP, 1));
+        assert!(!counts_as_change(CLEANUP, 0));
+        assert!(!counts_as_change(READ, 1));
+    }
 
     use vault_core::{
         policy::{Grant, PrincipalId},
@@ -1301,6 +1466,9 @@ mod tests {
                 .unwrap()
                 .any(|entry| entry.unwrap().file_name() == "sample.txt")
         );
+        // Apps check free space before they save.
+        assert!(crate::windows_security::caller_available_disk_bytes(&mount_path).unwrap() > 0);
+        assert!(fs::metadata(mount_path.join("nested")).unwrap().is_dir());
         assert_eq!(fs::read(&file).unwrap_err().raw_os_error(), Some(5));
         let denied = powershell_read();
         assert_eq!(denied.status.code(), Some(5));
@@ -1406,6 +1574,76 @@ mod tests {
                 .unwrap();
             store.read(&target.target, &mut bytes).unwrap();
             assert_eq!(bytes, seed);
+        }
+        // A full vault refuses while the app still listens, and before the app
+        // empties the file it wants to replace.
+        let leave_room = |bytes: Option<u64>| {
+            let mut guard = mount._state.lock().unwrap();
+            let (_, store) = guard.folder.mounted_store();
+            let mut limits = vault_core::storage::sqlite::QuotaLimits::default();
+            if let Some(bytes) = bytes {
+                limits.object_bytes = store.store.quota_usage().unwrap().objects.used + bytes;
+            }
+            store.store.set_quota_limits(limits).unwrap();
+            guard.room.forget();
+        };
+        let large = mount_path.join("large.txt");
+        run_node(
+            "require('node:fs').writeFileSync(process.argv[1], 'a'.repeat(100000));",
+            &[&large],
+        );
+        leave_room(Some(5000));
+        let refused = "try { require('node:fs').writeFileSync(process.argv[1], 'b'.repeat(200000)); process.exit(3); } catch (error) { if (error.code !== 'ENOSPC') throw error; }";
+        run_node(refused, &[&large]);
+        run_node(refused, &[&mount_path.join("too-large.txt")]);
+        assert!(!mount.unsaved_changes());
+        let contents = |path: &Path| {
+            Command::new(&curl)
+                .args(["--silent", "--show-error", "--url", &file_url(path)])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert_eq!(contents(&large), "a".repeat(100_000).as_bytes());
+
+        // Space can still run out between the last write and the close. The
+        // changes wait in memory and are saved once there is room.
+        let late = mount_path.join("late.txt");
+        let (written, close) = (scratch.0.join("written"), scratch.0.join("close"));
+        let mut writer = Command::new(&node)
+            .env_remove("NODE_OPTIONS")
+            .args([
+                "-e",
+                "const fs = require('node:fs'); const file = fs.openSync(process.argv[1], 'w'); fs.writeSync(file, 'late save'); fs.writeFileSync(process.argv[2], ''); const wait = new Int32Array(new SharedArrayBuffer(4)); while (!fs.existsSync(process.argv[3])) Atomics.wait(wait, 0, 0, 20); fs.closeSync(file);",
+                "--",
+            ])
+            .args([&late, &written, &close])
+            .spawn()
+            .unwrap();
+        let wait_for = |done: &dyn Fn() -> bool| {
+            let started = std::time::Instant::now();
+            while !done() {
+                assert!(started.elapsed().as_secs() < 20, "timed out");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        wait_for(&|| written.exists());
+        leave_room(Some(0));
+        fs::write(&close, b"").unwrap();
+        // The app sees success, which is why the vault must not forget.
+        assert!(writer.wait().unwrap().success());
+        wait_for(&|| mount.unsaved_changes());
+        leave_room(None);
+        wait_for(&|| !mount.unsaved_changes());
+        assert_eq!(contents(&late), b"late save");
+        {
+            let mut guard = mount._state.lock().unwrap();
+            assert!(!guard.nodes.values().any(|node| node.modified));
+            let (_, store) = guard.folder.mounted_store();
+            let saved = store.entry("late.txt").unwrap().unwrap();
+            let mut bytes = Vec::new();
+            store.read(&saved.target, &mut bytes).unwrap();
+            assert_eq!(bytes, b"late save");
         }
         let (pending_restore, pending_scope) = {
             let head = {

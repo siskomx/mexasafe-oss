@@ -83,6 +83,7 @@ impl Provider {
         state
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn release_with_approval(
         &self,
         authority: &Coordinator,
@@ -135,7 +136,8 @@ impl Provider {
                 let scope = review.source;
                 step.set("mounted-review");
                 if assignment.collection != scope.collection
-                    || assignment.credential != scope.credential
+                    // The policy keeps naming the original key after a replacement.
+                    || !ledger.resolves_to(assignment.operator, assignment.credential, scope.credential)
                     || assignment.resource != scope.mount.resource
                     || scope.review != review.tree.digest(path)
                     || existing.is_some()
@@ -173,6 +175,10 @@ impl Provider {
                         .advance_protected_release(receipt, ReleasePhase::Published(identity))
                         .map_err(|_| State::Published)?;
                 }
+                let credential = ledger
+                    .reconcile_credential(assignment.operator, assignment.credential)
+                    .map_err(|_| State::Published)?
+                    .ok_or(State::Published)?;
                 let scope = ProtectedRestoreScope {
                     mount: DocumentTarget {
                         session: SessionId([0; 16]),
@@ -181,7 +187,7 @@ impl Provider {
                     },
                     mount_execution: caller,
                     collection: assignment.collection,
-                    credential: assignment.credential,
+                    credential,
                     review: receipt.review,
                 };
                 (
@@ -325,15 +331,14 @@ impl Provider {
                         || Ok::<_, io::Error>(()),
                     )
                     .map_err(|_| State::Declined)?;
-                let resource = ledger
-                    .collection_setup(scope.collection)
+                let envelope = ledger
+                    .collection_envelope(scope.collection, recipient)
                     .map_err(|_| State::Published)?
-                    .filter(|setup| setup.credential == recipient)
                     .ok_or(State::Published)?;
                 let key = assertion
                     .into_recipient_key()
                     .and_then(|key| {
-                        key.unwrap_collection(scope.collection, &resource.credential_envelope)
+                        key.unwrap_collection(scope.collection, &envelope)
                     })
                     .map_err(|_| State::Published)?;
                 let (mut store, _storage) =
@@ -357,15 +362,23 @@ impl Provider {
                         .map(|_| ())
                         .map_err(|_| io::ErrorKind::Interrupted.into())
                 };
-                stage
-                    .make_plaintext(&store, tree, key_current)
-                    .map_err(|_| State::Published)?;
-                stage
-                    .grant_owner(&store, tree, &launch.user_sid(), key_current)
-                    .map_err(|_| State::Published)?;
-                stage
-                    .check_owner_access(&store, tree, launch, key_current)
-                    .map_err(|_| State::Published)?;
+                let owner_sid = launch.user_sid();
+                // After the handover the user may edit or delete these files,
+                // so they no longer need to match the vault.
+                if !stage
+                    .owner_granted(&owner_sid)
+                    .map_err(|_| State::Published)?
+                {
+                    stage
+                        .make_plaintext(&store, tree, key_current)
+                        .map_err(|_| State::Published)?;
+                    stage
+                        .grant_owner(&store, tree, &owner_sid, key_current)
+                        .map_err(|_| State::Published)?;
+                    stage
+                        .check_owner_access(&store, tree, launch, key_current)
+                        .map_err(|_| State::Published)?;
+                }
                 key_current().map_err(|_| State::Published)?;
                 retire_published_folder(ticket, caller.principal, original, receipt, &ledger)
                     .map_err(|_| State::Published)?;

@@ -19,7 +19,9 @@ use crate::{
     windows_security::pin_service_directory,
 };
 
-pub(in crate::host::broker) struct SharedViewError(RevokeReason);
+pub(in crate::host::broker) struct SharedViewError(
+    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))] RevokeReason,
+);
 
 impl SharedViewError {
     #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]

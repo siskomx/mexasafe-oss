@@ -112,13 +112,13 @@ fn template_rows(template: &str, profile: &str) -> impl Iterator<Item = String> 
         .map(move |line| line.replace("@profile@", profile))
 }
 
-struct ProtectedProgram {
+pub(crate) struct ProtectedProgram {
     executable: String,
     signer: String,
 }
 
 /// The second-phase rows, in the order the service parser requires.
-fn phase_two_rows(
+pub(crate) fn phase_two_rows(
     scope: &Scope,
     reserved: &Reserved,
     aaguid: &str,
@@ -156,6 +156,9 @@ fn phase_two_rows(
             hex(&reserved.recovery_record),
             hex(&reserved.recovery_key)
         ),
+        // The single-PC owner may replace only their own reserved credential.
+        // The broker still verifies separate recovery material and fresh proof.
+        format!("recovery-grant\t{principal}\t{vault}\t{principal}"),
         format!(
             "first-import\t{principal}\t{vault}\t{}\t{}\t{folder}\tMexasafe folder\t0\t{EMPTY_SHA256}",
             scope.collection, scope.generation
@@ -163,6 +166,8 @@ fn phase_two_rows(
         format!("grant\t{principal}\t{vault}\t{folder}\tcreate"),
         // Explorer unlock browses the empty root before any file exists.
         format!("grant\t{principal}\t{vault}\t{folder}\tbrowse-metadata"),
+        format!("collection-history-grant\t{principal}\t{vault}\t{}\t{}\trestore-collection",
+            scope.collection, scope.generation),
         // Version history offers Restore only with this grant; each restore
         // still needs a fresh approval.
         format!("grant\t{principal}\t{vault}\t{folder}\trestore"),
@@ -463,6 +468,38 @@ pub(crate) fn configured_records(
     Ok((record, backup.into_bytes()))
 }
 
+/// The policy rows of a folder added after setup, as the service writes them
+/// (`protected_policy::apply`). Without a path the folder is not mounted.
+pub(crate) fn added_folder_rows(
+    scope: &Scope,
+    data: &str,
+    [collection, generation, anchor]: [&[u8; 16]; 3],
+    path: Option<&str>,
+) -> String {
+    let [collection, generation, anchor] =
+        [collection, generation, anchor].map(|id| manifest::hex(id).to_ascii_lowercase());
+    let (principal, vault) = (&scope.principal, &scope.vault);
+    let mut rows = format!(
+        "collection\t{vault}\t{collection}\t{}\n\
+         first-import\t{principal}\t{vault}\t{collection}\t{generation}\t{anchor}\tMexasafe folder\t0\t{EMPTY_SHA256}\n",
+        added_store(data, &collection)
+    );
+    for operation in ["create", "browse-metadata", "restore"] {
+        rows += &format!("grant\t{principal}\t{vault}\t{anchor}\t{operation}\n");
+    }
+    rows += &format!(
+        "collection-history-grant\t{principal}\t{vault}\t{collection}\t{generation}\trestore-collection\n"
+    );
+    if let Some(path) = path {
+        rows += &format!("protected-folder-mount\t{vault}\t{collection}\t{path}\n");
+    }
+    rows
+}
+
+pub(crate) fn added_store(data: &str, collection: &str) -> String {
+    format!("{data}\\ProtectedFolders\\{collection}\\vault.mexa")
+}
+
 /// The vault data directory: the parent of the policy's workspace path.
 pub(crate) fn data_directory(policy: &[u8]) -> Result<String> {
     let data = Policy::parse(policy)?;
@@ -609,6 +646,70 @@ fn normalized_candidate(path: &str) -> Result<String> {
     Ok(text.strip_prefix(r"\\?\").unwrap_or(text).to_uppercase())
 }
 
+/// Why an unlock key cannot go on this drive, if it cannot.
+pub(crate) fn unlock_drive_problem(path: &str) -> Result<Option<UnlockDrive>> {
+    let windows = win::system_windows_directory()?;
+    let drive = |path: &str| path.get(..2).map(str::to_ascii_uppercase);
+    Ok(if drive(path) == drive(&windows) {
+        Some(UnlockDrive::Windows)
+    } else if !win::drive_keeps_permissions(path)? {
+        Some(UnlockDrive::NoPermissions)
+    } else {
+        None
+    })
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum UnlockDrive {
+    Windows,
+    NoPermissions,
+}
+
+/// Refuse unusable recovery locations. Setup calls this before it installs
+/// anything, so a wrong drive costs the user nothing.
+pub(crate) fn check_locations(options: &Options) -> Result<()> {
+    use vault_protocol::broker::import::valid_source_path;
+
+    let (backup_key, backup_package, check) = backup_files(options)?;
+    let (key, package) = (&options.recovery_key, &options.recovery_package);
+    if !valid_source_path(key) || !valid_source_path(package) {
+        return Err("The recovery paths must be local absolute Windows paths.".into());
+    }
+    let drive = |path: &str| path.get(..2).map(str::to_ascii_uppercase);
+    if drive(key) == drive(package) {
+        return Err(
+            "Put the recovery unlock key and the recovery package on two different drives.".into(),
+        );
+    }
+    match unlock_drive_problem(key)? {
+        Some(UnlockDrive::Windows) => {
+            return Err(
+                "Put the recovery unlock key on a separate drive, not the Windows drive. It must survive the loss of this PC.".into(),
+            );
+        }
+        Some(UnlockDrive::NoPermissions) => {
+            return Err(
+                "The unlock key's drive cannot protect files because it uses FAT32 or exFAT. Use a drive formatted as NTFS. Formatting erases a drive, so copy its files elsewhere first.".into(),
+            );
+        }
+        None => {}
+    }
+    for path in [key, package] {
+        if !Path::new(path).parent().is_some_and(Path::is_dir) {
+            return Err(format!("The folder for {path} does not exist."));
+        }
+    }
+    if [key, package, &backup_key, &backup_package, &check]
+        .iter()
+        .any(|path| Path::new(path).exists())
+    {
+        return Err(
+            "A recovery file already exists at the chosen path. Choose empty folders.".into(),
+        );
+    }
+    Ok(())
+}
+
 pub fn run(options: &Options) -> Result<()> {
     if !win::is_elevated() {
         return Err("Run mexasafe-setup from an elevated (administrator) prompt.".into());
@@ -622,12 +723,7 @@ pub fn run(options: &Options) -> Result<()> {
     if aaguid.len() != 32 || !aaguid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("--key-aaguid must be the key model's 32-digit AAGUID.".into());
     }
-    let drive = |path: &str| path.get(..2).map(str::to_ascii_uppercase);
-    if drive(&options.recovery_key) == drive(&options.recovery_package) {
-        return Err(
-            "Put the recovery unlock key and the recovery package on two different drives.".into(),
-        );
-    }
+    check_locations(options)?;
     // Setup only removes recovery files that it created itself.
     let (backup_key, backup_package, check) = backup_files(options)?;
     let recovery_files = [
@@ -637,11 +733,6 @@ pub fn run(options: &Options) -> Result<()> {
         &backup_package,
         &check,
     ];
-    if recovery_files.iter().any(|path| Path::new(path).exists()) {
-        return Err(
-            "A recovery file already exists at the chosen path. Choose empty folders.".into(),
-        );
-    }
     let (key, original, installed) = installed_policy()?;
     let generation = key
         .get("SetupGeneration")?
@@ -715,6 +806,7 @@ pub fn run(options: &Options) -> Result<()> {
     win::start_service(SERVICE, Duration::from_secs(60))?;
     // The policy is live; a missing task only means no automatic backups.
     if let Err(error) = install::register_backup_task(&scope.owner_sid, &installed, &scope.vault) {
+        crate::wizard::task_warning(&error.to_string());
         println!("Warning: {error} Use Back up vault… in Mexasafe instead.");
     }
     println!("Vault {}", scope.vault);
@@ -743,6 +835,29 @@ mod tests {
         discard_recovery_files(&[key, package]);
         assert!(!Path::new(key).exists() && !Path::new(package).exists());
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_locations_are_refused_before_installing() {
+        let windows = win::system_windows_directory().unwrap();
+        assert!(win::drive_keeps_permissions(&windows).unwrap());
+        assert_eq!(
+            unlock_drive_problem(&windows).unwrap(),
+            Some(UnlockDrive::Windows)
+        );
+        let refused = |key: &str, package: &str| {
+            check_locations(&Options {
+                recovery_key: key.into(),
+                recovery_package: package.into(),
+                aaguid: None,
+                protected_folder: None,
+            })
+            .unwrap_err()
+        };
+        let on_windows = format!("{}\\u.key", &windows[..2]);
+        assert!(refused(&on_windows, "Q:\\p.bin").contains("not the Windows drive"));
+        assert!(refused("Q:\\u.key", "q:\\p.bin").contains("two different drives"));
+        assert!(refused("u.key", "Q:\\p.bin").contains("absolute"));
     }
 
     #[test]
@@ -823,6 +938,7 @@ mod tests {
             "initial-enrollment\t",
             "enrollment\t",
             "recovery-recipient\t",
+            "recovery-grant\t",
             "first-import\t",
             "grant\t",
             "file-copy-access\t",
@@ -831,6 +947,18 @@ mod tests {
         for pair in order.windows(2) {
             assert!(position(pair[0]) < position(pair[1]), "{pair:?}");
         }
+        let grants: Vec<_> = rows
+            .iter()
+            .filter(|row| row.starts_with("recovery-grant\t"))
+            .collect();
+        assert_eq!(grants.len(), 1);
+        assert_eq!(
+            grants[0],
+            &format!(
+                "recovery-grant\t{0}\t{1}\t{0}",
+                scope.principal, scope.vault
+            )
+        );
         assert_eq!(
             rows.iter()
                 .filter(|row| row.starts_with("registration-intermediate\t"))

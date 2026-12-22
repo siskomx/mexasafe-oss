@@ -158,7 +158,30 @@ pub enum RecoveryStatus {
 }
 
 impl Ledger {
-    /// Read the original enrollment and its exact audited replacement in
+    /// Resolve a recovery request against the enrollment its grant names.
+    /// Returns `None` unless `requested` is `root` or an authenticated
+    /// replacement of it for the same person and recovery package.
+    ///
+    /// Naming a replaced key selects the end of the chain only when that key is
+    /// already locked, as after a restore. A live replacement must be named
+    /// itself, so a repeated request cannot lock a key enrolled since.
+    pub fn recovery_descendant(
+        &self,
+        root: [u8; 16],
+        affected: PrincipalId,
+        recipient: RecipientIdentity,
+        requested: [u8; 16],
+    ) -> Result<Option<[u8; 16]>, Error> {
+        let tx = self.connection.unchecked_transaction()?;
+        let mut found = false;
+        let (last, revoked) = walk_replacements(&tx, &self.key, root, affected, recipient, |id| {
+            found |= id == requested;
+        })?;
+        tx.commit()?;
+        Ok(found.then_some(if revoked { last } else { requested }))
+    }
+
+    /// Read an enrollment and the current end of its audited replacements in
     /// one snapshot, under the identity configured for the recovery grant.
     pub fn recovery_status(
         &self,
@@ -170,24 +193,12 @@ impl Ledger {
             return Err(Error::ApprovalMismatch);
         }
         let tx = self.connection.unchecked_transaction()?;
-        let (_, original) = read(&tx, &self.key, lost)?;
-        if original.record.recipient.principal != affected {
-            return Err(Error::ApprovalMismatch);
-        }
-        let status = match (original.revoked, replacement_for(&tx, &self.key, lost)?) {
-            (false, None) => RecoveryStatus::Unrevoked,
-            (true, None) => RecoveryStatus::Locked,
-            (true, Some(replacement)) => {
-                if replacement.recovery != recipient || replacement.replacement == lost {
-                    return Err(Error::RecoveryBindingConflict);
-                }
-                let (_, enrollment) = read(&tx, &self.key, replacement.replacement)?;
-                if enrollment.record.recipient.principal != affected {
-                    return Err(Error::RecoveryBindingConflict);
-                }
-                RecoveryStatus::Replaced(replacement.replacement)
-            }
-            (false, Some(_)) => return Err(Error::InvalidRecord),
+        let (last, revoked) =
+            walk_replacements(&tx, &self.key, lost, affected, recipient, |_| ())?;
+        let status = match (revoked, last == lost) {
+            (true, _) => RecoveryStatus::Locked,
+            (false, true) => RecoveryStatus::Unrevoked,
+            (false, false) => RecoveryStatus::Replaced(last),
         };
         tx.commit()?;
         Ok(status)
@@ -237,6 +248,15 @@ impl Ledger {
             }
             Ok(())
         })?;
+        // An empty protected folder has a published root but no document routes.
+        for (scope, _) in recovery_folders(&tx, &self.key, enrollment.record.recipient, recipient)? {
+            let target = RecoveryTarget::Local(scope);
+            if let Some(previous) = collections.insert(scope.collection, target)
+                && previous != target
+            {
+                return Err(Error::RecoveryBindingConflict);
+            }
+        }
         for &target in collections.values() {
             let record = super::collection_recovery::read(&tx, &self.key, target.collection())?
                 .ok_or(Error::MissingRecoveryBinding)?;
@@ -316,6 +336,10 @@ impl Ledger {
         walk_resources(&tx, &self.key, request.lost, |resource, entry, route| {
             key_for_route(&keys, resource, entry.collection, route).map(|_| ())
         })?;
+        let original = read(&tx, &self.key, request.lost)?.1.record.recipient;
+        for (scope, _) in recovery_folders(&tx, &self.key, original, recovery.identity())? {
+            folder_key(&keys, scope)?;
+        }
         let affected = stage_tombstone(&tx, &self.key, request.lost)?;
         Ok((tx, affected))
     }
@@ -476,11 +500,28 @@ impl Ledger {
             .into_recipient_key()
             .map_err(|_| Error::Authentication)?;
         insert_stored(&tx, &self.key, state, false)?;
+        // Keep the anchor and all child routes on the same authenticated envelope.
+        // Publish them atomically with the replacement and its audit record.
+        let mut folders = BTreeMap::new();
+        for (scope, mut checkpoint) in
+            recovery_folders(&tx, &self.key, lost.record.recipient, recovery.identity())?
+        {
+            let key = folder_key(&collections, scope)?;
+            let envelope = recipient_key.wrap_collection(key).map_err(|_| Error::Authentication)?;
+            checkpoint.setup.credential = replacement;
+            checkpoint.setup.credential_envelope = envelope;
+            super::folder_migration::write_root(
+                &tx, &self.key, scope, &checkpoint.setup,
+                checkpoint.root.ok_or(Error::InvalidRecord)?, true,
+            )?;
+            folders.insert((scope.collection, scope.key_id), envelope);
+        }
         walk_resources(&tx, &self.key, request.lost, |resource, mut entry, mode| {
             let key = key_for_route(&collections, resource, entry.collection, mode)?;
-            entry.envelope = recipient_key
-                .wrap_collection(key)
-                .map_err(|_| Error::Authentication)?;
+            entry.envelope = match folders.get(&(entry.collection.collection, entry.collection.key_id)) {
+                Some(envelope) => *envelope,
+                None => recipient_key.wrap_collection(key).map_err(|_| Error::Authentication)?,
+            };
             catalog::insert_initial(&tx, &self.key, resource, replacement.record_id, entry, mode)
         })?;
         let record = ReplacementRecord {
@@ -528,29 +569,111 @@ impl Ledger {
         configured: [u8; 16],
     ) -> Result<Option<[u8; 16]>, Error> {
         let tx = self.connection.unchecked_transaction()?;
+        let current = self.reconcile_on(&tx, principal, configured)?;
+        tx.commit()?;
+        Ok(current)
+    }
+
+    /// True when `live` is the current credential for a policy row that names
+    /// `configured`, directly or through its replacement chain.
+    #[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+    pub(crate) fn resolves_to(
+        &self,
+        principal: PrincipalId,
+        configured: [u8; 16],
+        live: [u8; 16],
+    ) -> bool {
+        self.reconcile_credential(principal, configured)
+            .is_ok_and(|current| current == Some(live))
+    }
+
+    /// The collection key sealed to `recipient`. A dedicated-root folder keeps
+    /// it in its published checkpoint and has no collection setup row.
+    #[cfg(any(test, all(windows, feature = "winfsp-pilot", mexasafe_native_workspace)))]
+    pub(crate) fn collection_envelope(
+        &self,
+        scope: CollectionIdentity,
+        recipient: RecipientIdentity,
+    ) -> Result<Option<[u8; ENVELOPE_BYTES]>, Error> {
+        let setup = match self.folder_checkpoint(scope)? {
+            Some(folder) if folder.published => Some(folder.setup),
+            Some(_) => None,
+            None => self.collection_setup(scope)?,
+        };
+        Ok(setup
+            .filter(|setup| setup.credential == recipient)
+            .map(|setup| setup.credential_envelope))
+    }
+
+    pub(super) fn reconcile_on(
+        &self,
+        tx: &Connection,
+        principal: PrincipalId,
+        configured: [u8; 16],
+    ) -> Result<Option<[u8; 16]>, Error> {
         let mut credential = configured;
         let mut visited = BTreeSet::new();
         let current = loop {
             if !visited.insert(credential) {
                 return Err(Error::InvalidRecord);
             }
-            let (_, state) = read(&tx, &self.key, credential)?;
+            let (_, state) = read(tx, &self.key, credential)?;
             if state.record.recipient.principal != principal {
                 return Err(Error::ApprovalMismatch);
             }
-            match (state.revoked, replacement_for(&tx, &self.key, credential)?) {
+            match (state.revoked, replacement_for(tx, &self.key, credential)?) {
                 (false, None) => break Some(credential),
                 (true, None) => break None,
                 (true, Some(next)) => credential = next.replacement,
                 (false, Some(_)) => return Err(Error::InvalidRecord),
             }
         };
-        tx.commit()?;
         Ok(current)
     }
 }
 
 type CollectionKeys = BTreeMap<([u8; 16], [u8; 16]), (RecoveryTarget, CollectionKey)>;
+
+fn folder_key(keys: &CollectionKeys, scope: CollectionIdentity) -> Result<&CollectionKey, Error> {
+    match keys.get(&(scope.collection, scope.key_id)) {
+        Some((RecoveryTarget::Local(identity), key)) if *identity == scope => Ok(key),
+        _ => Err(Error::MissingRecoveryBinding),
+    }
+}
+
+fn recovery_folders(
+    connection: &Connection,
+    ledger: &LedgerKey,
+    original: RecipientIdentity,
+    recipient: RecipientIdentity,
+) -> Result<Vec<(CollectionIdentity, super::FolderCheckpoint)>, Error> {
+    let mut query = connection.prepare("SELECT collection, key_id FROM folder_migration")?;
+    let mut rows = query.query([])?;
+    let mut folders = Vec::new();
+    while let Some(row) = rows.next()? {
+        let scope = CollectionIdentity {
+            vault: ledger.vault,
+            collection: row.get(0)?,
+            key_id: row.get(1)?,
+        };
+        let checkpoint = super::folder_migration::load(connection, ledger, scope)?
+            .ok_or(Error::InvalidRecord)?;
+        if checkpoint.setup.credential.record_id != original.record_id {
+            continue;
+        }
+        if checkpoint.setup.credential != original
+            || !checkpoint.published
+            || checkpoint.root.is_none()
+            || checkpoint.setup.recovery.recipient != recipient
+            || super::collection_recovery::read(connection, ledger, scope)?
+                != Some(checkpoint.setup.recovery)
+        {
+            return Err(Error::RecoveryBindingConflict);
+        }
+        folders.push((scope, checkpoint));
+    }
+    Ok(folders)
+}
 
 fn key_for_route(
     keys: &CollectionKeys,
@@ -689,6 +812,40 @@ fn walk_resources(
         previous = Some(resource);
     }
     Ok(())
+}
+
+/// Follow authenticated replacements to the last credential and report whether
+/// it is revoked. Every link must keep the person and the recovery package.
+fn walk_replacements(
+    tx: &Connection,
+    key: &LedgerKey,
+    root: [u8; 16],
+    affected: PrincipalId,
+    recipient: RecipientIdentity,
+    mut visit: impl FnMut([u8; 16]),
+) -> Result<([u8; 16], bool), Error> {
+    let mut credential = root;
+    let mut visited = BTreeSet::new();
+    loop {
+        if !visited.insert(credential) {
+            return Err(Error::InvalidRecord);
+        }
+        visit(credential);
+        let (_, state) = read(tx, key, credential)?;
+        if state.record.recipient.principal != affected {
+            return Err(if credential == root {
+                Error::ApprovalMismatch
+            } else {
+                Error::RecoveryBindingConflict
+            });
+        }
+        match (state.revoked, replacement_for(tx, key, credential)?) {
+            (revoked, None) => return Ok((credential, revoked)),
+            (true, Some(next)) if next.recovery == recipient => credential = next.replacement,
+            (true, Some(_)) => return Err(Error::RecoveryBindingConflict),
+            (false, Some(_)) => return Err(Error::InvalidRecord),
+        }
+    }
 }
 
 fn replacement_for(

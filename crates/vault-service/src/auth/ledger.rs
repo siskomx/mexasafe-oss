@@ -423,6 +423,7 @@ impl Ledger {
 
     /// Whether a security key was ever enrolled in this vault. Rows are never
     /// deleted, so revoked keys count too.
+    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
     pub(crate) fn ever_enrolled_credential(&self) -> Result<bool, Error> {
         Ok(self
             .connection
@@ -4176,6 +4177,8 @@ mod tests {
     #[test]
     fn sealed_backup_needs_no_recovery_keys_and_restores_with_them() {
         use vault_backup::RestoreReview;
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        use vault_protocol::broker::protected_policy::{Edit, EditAction, EditRequest};
         use vault_core::storage::{
             envelope::{RecoverySecret, backup_seal::BackupSealKey},
             manifest::ManifestId,
@@ -4240,7 +4243,45 @@ mod tests {
             ledger.backup_vault_sealed(&path, &seal, &inputs[..1]),
             Err(vault_backup::Error::CollectionSet)
         ));
+        // The second folder was added in the app; only the ledger names it.
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        ledger
+            .append_protected_policy_edit(&ProtectedPolicyEdit {
+                baseline: [7; 32],
+                previous: [0; 32],
+                actor: PrincipalId([0x31; 16]),
+                new_folder: [[3; 16], [0x18; 16], [0x44; 16]],
+                request: EditRequest {
+                    vault: VAULT,
+                    action: EditAction::Start(Edit::AddFolder { path: r"D:\Work" }),
+                }
+                .encode(vault_protocol::RequestId([9; 16]))
+                .unwrap(),
+            })
+            .unwrap();
         let checkpoint = ledger.backup_vault_sealed(&path, &seal, &inputs).unwrap();
+        let listed = |custodian: &RecipientKey, scratch: PathBuf| {
+            vault_backup::backup_folders(&path, &scratch, VAULT, custodian, checkpoint)
+        };
+        let folders = listed(&custodian, scratch.0.join("list")).unwrap();
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        let summary: Vec<_> = folders
+            .iter()
+            .map(|folder| (folder.collection[0], folder.anchor[0], folder.mounted, &*folder.path))
+            .collect();
+        assert_eq!(folders.len(), 2);
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        {
+            assert_eq!(summary, [(2, 0, true, ""), (3, 0x44, true, r"D:\Work")]);
+            // A restore clears the edits, but the next backup still names both.
+            let staged = scratch.0.join("list/enrollment.db");
+            let restored = Ledger::open(&staged, ledger_key()).unwrap();
+            restored
+                .reset_detached_restored_policy([1; 32], [2; 32], &folders)
+                .unwrap();
+            assert!(restored.protected_policy_edits().unwrap().is_empty());
+            assert_eq!(restored.known_folders().unwrap(), folders);
+        }
         let copy = vault_backup::collection_path(&path, stores[1].scope());
         assert!(!copy.join("backup.manifest").exists());
         ledger
@@ -4257,6 +4298,7 @@ mod tests {
             .unwrap()
             .recipient_key(recipient(1))
             .unwrap();
+        assert!(listed(&other, scratch.0.join("refused")).is_err());
         assert!(vault_backup::verify(&path, VAULT, &other, checkpoint, recovery_for).is_err());
         let other_seal = other.backup_seal_key().unwrap();
         assert!(
@@ -7257,7 +7299,29 @@ mod tests {
             ),
             Err(Error::RecoveryBindingConflict)
         ));
+        // Simulate a published folder restored with its original enrollment locked.
+        let setup = CollectionSetup {
+            credential: READER,
+            credential_envelope: old_key.wrap_collection(&key).unwrap(),
+            recovery: CollectionRecoveryRecord { recipient: recovery_identity, envelope },
+            inventory: [91; 32],
+        };
+        ledger.connection.execute(
+            "INSERT INTO folder_migration VALUES(?1,?2,?3)",
+            params![collection.collection.as_slice(), collection.key_id.as_slice(), &[0u8][..]],
+        ).unwrap();
+        folder_migration::write_root(&ledger.connection, &ledger.key, collection, &setup, root, true)
+            .unwrap();
+        assert!(!ledger.resolves_to(READER.principal, READER.record_id, new_id.record_id));
         attempt(&mut ledger, 4).unwrap();
+        // Restore and stop accept the live key for a policy naming the lost one.
+        assert!(ledger.resolves_to(READER.principal, READER.record_id, new_id.record_id));
+        assert!(!ledger.resolves_to(READER.principal, READER.record_id, READER.record_id));
+        assert!(!ledger.resolves_to(PrincipalId([65; 16]), READER.record_id, new_id.record_id));
+        // A dedicated-root folder has only a checkpoint, never a setup row.
+        assert!(ledger.collection_setup(collection).unwrap().is_none());
+        assert!(ledger.collection_envelope(collection, new_id).unwrap().is_some());
+        assert!(ledger.collection_envelope(collection, READER).unwrap().is_none());
         assert!(matches!(
             ledger.recovery_collections(READER.record_id, READER.principal, recovery_identity),
             Err(Error::AlreadyReplaced)
@@ -7292,7 +7356,17 @@ mod tests {
             .accept([6; 32], make_proof(&signing, &current, [6; 32], 2))
             .unwrap();
         let new_key = fresh.into_recipient_key().unwrap();
+        let folder = ledger.folder_checkpoint(collection).unwrap().unwrap();
+        assert!(folder.published);
+        assert_eq!(folder.root, Some(root));
+        assert_eq!(folder.setup.credential, new_id);
+        assert_eq!(folder.setup.inventory, setup.inventory);
+        assert!(folder.setup.recovery == setup.recovery);
+        let folder_key = new_key.unwrap_collection(collection, &folder.setup.credential_envelope).unwrap();
+        assert_eq!(store.head(&folder_key).unwrap(), Some(head));
         for (resource, name) in documents {
+            assert_eq!(ledger.resource(resource, new_id.record_id).unwrap().envelope,
+                folder.setup.credential_envelope);
             let restored = ledger.resource(resource, new_id.record_id).unwrap();
             assert_eq!(restored.name.as_str(), name);
             let recovered = new_key
@@ -7326,12 +7400,60 @@ mod tests {
                 operations: vec![Operation::View],
             }],
             BTreeSet::new(),
-            BTreeSet::from([(execution.principal, VAULT, new_id.record_id)]),
+            // The policy still names only the first key, which was replaced.
+            BTreeSet::from([(execution.principal, VAULT, READER.record_id)]),
         );
         let deadline = recovery_authority.now() + 60_000;
+        for root in [new_id.record_id, [66; 16]] {
+            assert!(matches!(
+                recovery_authority.begin_descendant_recovery(
+                    deadline,
+                    execution,
+                    VAULT,
+                    root,
+                    new_id.record_id
+                ),
+                Err(coordinator::Error::Denied(_))
+            ));
+        }
+        let descendant = |ledger: &Ledger, requested| {
+            ledger.recovery_descendant(
+                READER.record_id,
+                READER.principal,
+                recovery_identity,
+                requested,
+            )
+        };
+        // Naming the replaced key must not select its live replacement.
+        assert_eq!(
+            descendant(&ledger, READER.record_id).unwrap(),
+            Some(READER.record_id)
+        );
+        assert_eq!(
+            descendant(&ledger, new_id.record_id).unwrap(),
+            Some(new_id.record_id)
+        );
+        assert_eq!(descendant(&ledger, [66; 16]).unwrap(), None);
         assert!(matches!(
-            recovery_authority.begin_recovery(deadline, execution, VAULT, READER.record_id),
-            Err(coordinator::Error::Denied(_))
+            ledger.recovery_descendant(
+                READER.record_id,
+                READER.principal,
+                RecipientIdentity {
+                    key_id: [99; 16],
+                    ..recovery_identity
+                },
+                new_id.record_id
+            ),
+            Err(Error::RecoveryBindingConflict)
+        ));
+        assert!(matches!(
+            ledger.recovery_descendant(
+                READER.record_id,
+                PrincipalId([65; 16]),
+                recovery_identity,
+                new_id.record_id
+            ),
+            Err(Error::ApprovalMismatch)
         ));
         assert!(matches!(
             recovery_authority.begin_enrollment(deadline, execution, VAULT),
@@ -7339,7 +7461,13 @@ mod tests {
         ));
         let start = || {
             recovery_authority
-                .begin_recovery(deadline, execution, VAULT, new_id.record_id)
+                .begin_descendant_recovery(
+                    deadline,
+                    execution,
+                    VAULT,
+                    READER.record_id,
+                    new_id.record_id,
+                )
                 .unwrap()
         };
         assert_eq!(
@@ -7492,6 +7620,18 @@ mod tests {
                 .unwrap(),
             None
         );
+        // A restore leaves the same state: every key in the chain is locked and
+        // setup prints the first ID. That ID now reaches the last key.
+        assert_eq!(
+            descendant(&ledger, READER.record_id).unwrap(),
+            Some(new_id.record_id)
+        );
+        assert_eq!(
+            ledger
+                .recovery_status(READER.record_id, READER.principal, recovery_identity)
+                .unwrap(),
+            RecoveryStatus::Locked
+        );
 
         let (attempt, _observer) = start();
         ledger
@@ -7586,6 +7726,17 @@ mod tests {
                 .recovery_status(new_id.record_id, READER.principal, recovery_identity)
                 .unwrap(),
             RecoveryStatus::Replaced(later.record_id)
+        );
+        assert_eq!(
+            ledger
+                .recovery_status(READER.record_id, READER.principal, recovery_identity)
+                .unwrap(),
+            RecoveryStatus::Replaced(later.record_id)
+        );
+        // Repeating the committed request cannot select the newest key.
+        assert_eq!(
+            descendant(&ledger, READER.record_id).unwrap(),
+            Some(READER.record_id)
         );
         assert!(matches!(
             ledger.recovery_status(

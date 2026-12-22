@@ -108,7 +108,7 @@ impl PendingEnrollment {
     }
 
     #[cfg(any(windows, test))]
-    fn for_attested_identity(
+    pub(in crate::auth) fn for_attested_identity(
         recipient: RecipientIdentity,
         registration: &Request,
         credential_id: &[u8],

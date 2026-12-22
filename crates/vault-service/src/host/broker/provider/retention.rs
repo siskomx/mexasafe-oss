@@ -33,6 +33,8 @@ pub(in crate::host::broker) enum HistoryRequest {
     Restore(CollectionRestoreScope),
 }
 
+// One value lives on the stack of one maintenance call.
+#[allow(clippy::large_enum_variant)]
 enum StagedHistoryAction<'store> {
     Change(sqlite::PreparedRetentionChange<'store>),
     Purge(sqlite::PreparedHistoryRetirement<'store>),

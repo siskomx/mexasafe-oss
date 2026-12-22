@@ -61,7 +61,7 @@ if ($FixtureExe) {
     if (!$WinFspMsi) { throw '-FixtureExe requires -WinFspMsi.' }
     Copy-Item -LiteralPath $FixtureExe -Destination "$kitCopy\vault-service-fixture.exe"
 }
-Copy-Item -LiteralPath "$PSScriptRoot\Enable-QualificationUac.ps1", "$PSScriptRoot\Invoke-SetupGuest.ps1",
+Copy-Item -LiteralPath "$PSScriptRoot\Enable-QualificationUac.ps1", "$PSScriptRoot\Invoke-SetupGuest.ps1", "$PSScriptRoot\Test-BackupGuest.ps1",
     "$PSScriptRoot\..\..\..\packaging\windows\Write-DiscoveryMetadata.ps1" -Destination $setup
 # Enable-QualificationUac.ps1 writes its receipt to the qualification output path.
 $config = @"
@@ -103,7 +103,12 @@ try {
         }
         $folder.Setup = Get-Content -Raw -LiteralPath "$output\folder-setup.txt" -ErrorAction SilentlyContinue
         $folder.Status = Get-Content -Raw -LiteralPath "$output\folder-status.txt" -ErrorAction SilentlyContinue
-    }    $uninstall = Invoke-GuestStep 'Invoke-SetupGuest.ps1 -Step Uninstall'
+        if ($folder.SetupExit -ne 0 -or $folder.StatusExit -ne 0) { throw 'Folder setup or status failed.' }
+        $backup = Invoke-Guest ExistingLogin 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\TestSetupScripts\Test-BackupGuest.ps1'
+        if ($backup -ne 0) { throw "Backup checks failed ($backup). See backup-checks.txt." }
+        $folder.BackupChecks = Get-Content -LiteralPath "$output\backup-checks.txt"
+    }
+    $uninstall = Invoke-GuestStep 'Invoke-SetupGuest.ps1 -Step Uninstall'
     [pscustomobject]@{
         Sandbox = $script:id
         Install = $receipt.Passed

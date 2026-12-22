@@ -73,7 +73,7 @@ impl Layout {
 }
 
 /// The first-phase broker policy includes Explorer as the default proposed program.
-fn phase_one_policy(
+pub(crate) fn phase_one_policy(
     ids: &Ids,
     installed: &str,
     layout: &Layout,
@@ -128,6 +128,55 @@ pub struct Options {
     pub expected_version: Option<String>,
 }
 
+/// The Windows account whose files this installation protects.
+pub(crate) fn owner(options: &Options) -> Result<win::Account> {
+    let owner = match &options.owner {
+        Some(name) => win::lookup_account(name)?,
+        None => win::current_user()?,
+    };
+    if !owner.sid.starts_with("S-1-5-21-") {
+        return Err(
+            "Run setup as the Windows user who owns the files, or pass --owner COMPUTER\\name."
+                .into(),
+        );
+    }
+    Ok(owner)
+}
+
+/// Present from before the first change until the installation is usable, so
+/// the next run can tell an interrupted one from a vault in use. Only
+/// administrators can write it.
+const UNFINISHED_KEY: &str = "SOFTWARE\\MexasafeSetup";
+const UNFINISHED_DACL: &str = "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
+
+/// Call before the service can hold anything that exists nowhere else.
+pub(crate) fn finished() -> Result<()> {
+    win::delete_tree(UNFINISHED_KEY)
+}
+
+pub(crate) fn is_unfinished() -> bool {
+    matches!(win::open_key(UNFINISHED_KEY, false), Ok(Some(_)))
+}
+
+/// Remove what an interrupted setup or restore left behind.
+fn discard_unfinished(data: &str) -> Result<()> {
+    use windows_sys::Win32::System::Services::SERVICE_STOPPED;
+
+    let Some(marker) = win::open_key(UNFINISHED_KEY, false)? else {
+        return Ok(());
+    };
+    marker.assert_sddl(UNFINISHED_DACL, "unfinished setup record")?;
+    drop(marker);
+    if win::service_state(install::SERVICE)?.is_some_and(|(state, _, _)| state != SERVICE_STOPPED) {
+        return Err("The earlier setup is still working. Wait for it to finish, or restart the computer, then run setup again.".into());
+    }
+    println!("Removing the unfinished installation ...");
+    install::remove_unfinished()?;
+    win::remove_tree(data)?;
+    win::delete_local_user(ACCOUNT)?;
+    finished()
+}
+
 pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
     run_with(options, payload, None)
 }
@@ -145,22 +194,12 @@ pub(crate) fn run_with(
     }
     // Check prerequisites before changing anything.
     crate::prereq::ensure_winfsp()?;
-    let owner = match &options.owner {
-        Some(name) => win::lookup_account(name)?,
-        None => win::current_user()?,
-    };
-    if !owner.sid.starts_with("S-1-5-21-") {
-        return Err(
-            "Run setup as the Windows user who owns the files, or pass --owner COMPUTER\\name."
-                .into(),
-        );
-    }
+    let owner = owner(options)?;
     let installed = format!("{}\\Mexasafe", win::program_files()?);
-    let program_data =
-        std::env::var("ProgramData").map_err(|_| "ProgramData is not set.".to_owned())?;
     let layout = Layout {
-        data: format!("{program_data}\\Mexasafe"),
+        data: format!("{}\\Mexasafe", win::program_data()?),
     };
+    discard_unfinished(&layout.data)?;
     if Path::new(&layout.data).exists() {
         return Err(format!(
             "{} already exists. Mexasafe keeps vault data after uninstall; reactivating it is not supported by this installer yet.",
@@ -172,6 +211,18 @@ pub(crate) fn run_with(
     let password = win::new_password()?;
     let computer = std::env::var("COMPUTERNAME").map_err(|_| "COMPUTERNAME is not set.")?;
     let account_name = format!("{computer}\\{ACCOUNT}");
+    // The record lets a later run delete all of this, so write it only when
+    // nothing from an earlier installation exists.
+    if win::service_exists(install::SERVICE)?
+        || win::open_key(install::DISCOVERY_KEY, false)?.is_some()
+    {
+        return Err("Existing Mexasafe installation requires a maintenance workflow.".into());
+    }
+    if win::lookup_account(&account_name).is_err() {
+        win::create_key(UNFINISHED_KEY, Some(UNFINISHED_DACL))?
+            .0
+            .flush();
+    }
     if !win::create_local_user(
         ACCOUNT,
         &password,
@@ -221,8 +272,10 @@ pub(crate) fn run_with(
     let ids = match outcome {
         Ok(ids) => ids,
         Err(error) => {
-            if let Err(cleanup) = win::delete_local_user(ACCOUNT) {
-                eprintln!("warning: rollback: {cleanup}");
+            match win::delete_local_user(ACCOUNT) {
+                Err(cleanup) => eprintln!("warning: rollback: {cleanup}"),
+                Ok(()) if !Path::new(&layout.data).exists() => finished()?,
+                Ok(()) => {}
             }
             return Err(error);
         }
@@ -247,12 +300,16 @@ pub(crate) fn run_with(
     for step in &steps {
         println!("{} ...", step[0]);
         maintenance::run(step, Duration::from_secs(300)).map_err(|e| {
-            format!("{e}\nMexasafe is installed but not provisioned. Run `mexasafe-setup uninstall`, remove {}, and run setup again.", layout.data)
+            format!("{e}\nMexasafe is not ready. Run setup again: it removes this unfinished installation and starts over.")
         })?;
     }
     let (key, _) = win::create_key(install::POLICY_KEY, None)?;
     key.set_binary("SetupGeneration", &ids.generation)?;
     key.flush();
+    // A restore is unfinished until the vault is back.
+    if !restoring {
+        finished()?;
+    }
     Ok(())
 }
 

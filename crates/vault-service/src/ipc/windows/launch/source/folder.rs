@@ -11,11 +11,12 @@ use std::{
 
 use sha2::{Digest, Sha256};
 use vault_core::storage::{
-    manifest::{MAX_ENTRIES, Name},
+    manifest::{LastWriteTime, MAX_ENTRIES, Name},
     object::MAX_OBJECT_BYTES,
 };
 use vault_protocol::{
     broker::{
+        export::valid_windows_file_name,
         import::valid_source_path,
         inventory::{Blocker, BlockerCounts},
     },
@@ -221,6 +222,13 @@ impl FolderSource for MigrationSource<'_> {
     type Error = Error;
     type Reader = File;
 
+    fn last_write_time(&self, file: &File) -> Option<LastWriteTime> {
+        let time = information(file).ok()?.ftLastWriteTime;
+        LastWriteTime::from_ticks(
+            u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime),
+        )
+    }
+
     fn open_file(&self, file: FileSource<'_>) -> Result<File, Error> {
         self.operator.as_operator(|| {
             let mut pinned = pin_ancestors(self.path)?;
@@ -405,6 +413,14 @@ impl Scanner<'_, '_> {
             .map_err(|_| Error::UnsupportedSource)?;
         validate_label(&label).map_err(|_| Error::UnsupportedSource)?;
         let name = Name::new(&label).map_err(|_| Error::UnsupportedSource)?;
+        // A mounted folder refuses names such as `aux.xlsx` and files below the
+        // last directory level, so refuse them while the originals still exist.
+        if !valid_windows_file_name(&label) {
+            return Err(Error::UnsupportedSource);
+        }
+        if depth >= MAX_DIRECTORY_DEPTH {
+            return Err(Error::Inventory(migration::Error::LimitExceeded));
+        }
         let child = format!(r"{path}\{label}");
         let opened = open_scan_entry(&child)?;
         let info = information(&opened)?;
@@ -668,6 +684,8 @@ mod tests {
         fs::write(root.join("streamed.txt"), b"fixture").unwrap();
         fs::write(root.join("streamed.txt:fixture"), b"additional stream").unwrap();
         fs::write(root.join("extensionless"), b"ready").unwrap();
+        // Windows 11 allows this name, but a mounted folder could not open it.
+        fs::write(format!(r"\\?\{}\aux.xlsx", root.display()), b"reserved").unwrap();
 
         let path = root.to_str().unwrap();
         let handle = open_scan_entry(path).unwrap();
@@ -685,7 +703,11 @@ mod tests {
         assert_eq!(folder.entries[0].name.as_str(), "extensionless");
         assert_eq!(
             counts.iter().collect::<Vec<_>>(),
-            [(Blocker::InUse, 1), (Blocker::AlternateStreams, 1)]
+            [
+                (Blocker::InUse, 1),
+                (Blocker::AlternateStreams, 1),
+                (Blocker::Unsupported, 1)
+            ]
         );
     }
 }

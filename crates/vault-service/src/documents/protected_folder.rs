@@ -17,7 +17,7 @@ mod revision_cost;
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) use conversion::{ConversionError, protect_windows_folder};
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
-pub(crate) use restore::FileRestoreReview;
+pub(crate) use restore::{FileRestoreReview, FolderPublication};
 
 use std::io::{Read, Write};
 
@@ -433,6 +433,7 @@ mod tests {
             .unwrap();
         let moved = folder.entry(r"subfolder\report.docx").unwrap().unwrap();
         assert!(moved.target == saved);
+        let nested = folder.head().unwrap();
         folder
             .change(
                 Change::Delete {
@@ -450,6 +451,119 @@ mod tests {
         let mut bytes = Vec::new();
         folder.read(&file.target, &mut bytes).unwrap();
         assert_eq!(bytes, b"saved version");
+
+        use vault_protocol::broker::protected_history::{COPY_FOLDER, WHOLE_FOLDER};
+        let page = folder.file_history(WHOLE_FOLDER, None).unwrap();
+        assert!(page.revisions.contains(&retained.sequence));
+        assert!(page.saved_at.iter().all(Option::is_some));
+        let listing = folder.history_contents("", retained.sequence, 0).unwrap();
+        assert!(listing.entries.iter().any(|item| item.name == "Report.docx" && item.missing));
+        let copy = folder.review_file_restore(COPY_FOLDER, page.current, retained.sequence).unwrap();
+        let replace = folder.review_file_restore(WHOLE_FOLDER, page.current, retained.sequence).unwrap();
+        assert_ne!(copy.digest(), replace.digest());
+        assert!(folder.prepare_folder_recovery(&copy, || false).is_err());
+        assert_eq!(folder.head().unwrap().sequence, page.current);
+        let copied = folder.prepare_folder_recovery(&copy, || true).unwrap().publish().unwrap();
+        assert!(folder.prepare_folder_recovery(&replace, || true).is_err());
+        let name = format!("Recovered {}", retained.sequence);
+        let copied_file = folder.entry(&format!("{name}\\Report.docx")).unwrap().unwrap();
+        let mut content = Vec::new();
+        folder.read(&copied_file.target, &mut content).unwrap();
+        assert_eq!(content, b"saved version");
+        assert!(folder.entry("Report.docx").unwrap().is_none());
+        let review = folder.review_file_restore(WHOLE_FOLDER, copied.sequence, retained.sequence).unwrap();
+        let restored = folder.prepare_folder_recovery(&review, || true).unwrap().publish().unwrap();
+        assert_eq!(restored.sequence, copied.sequence + 1);
+        assert!(folder.entry("Report.docx").unwrap().is_some());
+        assert_eq!(folder.store.head_at(&key, copied.sequence).unwrap(), copied);
+        let child = folder.entry("Subfolder").unwrap().unwrap().target;
+        folder.change(Change::Delete { path: "Subfolder", expected: &child }, publish).unwrap();
+        let current = folder.head().unwrap();
+        let review = folder.review_file_restore(r"Subfolder\Report.docx", current.sequence, nested.sequence).unwrap();
+        folder.restore_file(&review, || Ok(()), publish).unwrap();
+        let recovered = folder.entry(r"Subfolder\Report.docx").unwrap().unwrap();
+        let mut bytes = Vec::new();
+        folder.read(&recovered.target, &mut bytes).unwrap();
+        assert_eq!(bytes, b"saved version");
+    }
+
+    #[test]
+    fn a_version_kept_after_cleanup_is_listed_and_restored() {
+        use vault_core::storage::sqlite::{PruneGoal, PruneRule};
+        use vault_protocol::broker::protected_history::WHOLE_FOLDER;
+
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "mexasafe-kept-version-{:032x}.db",
+            u128::from_le_bytes(new_id().unwrap()),
+        )));
+        let identity = CollectionIdentity {
+            vault: VaultId([1; 16]),
+            collection: [2; 16],
+            key_id: [3; 16],
+        };
+        let key = CollectionKey::generate(identity).unwrap();
+        let mut store = Store::create(&scratch.0, identity).unwrap();
+        let root = ManifestId {
+            directory: [4; 16],
+            revision: [5; 16],
+        };
+        store.stage_directory(&key, root, &[]).unwrap();
+        let first = store.prepare(&key, None, root).unwrap();
+        store.publish(first).unwrap();
+        let mut folder = ProtectedStore {
+            store: &mut store,
+            key: &key,
+            route: &[],
+        };
+        let path = r"Work\Report.docx";
+        folder.change(Change::NewDirectory("Work"), publish).unwrap();
+        let mut target = folder
+            .change(Change::NewFile(path), publish)
+            .unwrap()
+            .unwrap();
+        for mut content in [&b"one"[..], b"two", b"three", b"four"] {
+            target = folder
+                .change(
+                    Change::Save {
+                        path,
+                        expected: &target,
+                        length: content.len() as u64,
+                        plaintext: &mut content,
+                        last_write_time: None,
+                    },
+                    publish,
+                )
+                .unwrap()
+                .unwrap();
+        }
+        let before = folder.file_history(path, None).unwrap();
+        let rule = PruneRule {
+            keep_since: u64::MAX,
+            keep_versions: 2,
+        };
+        let mut plan = folder.store.start_prune(&key, rule).unwrap().unwrap();
+        let budget = std::time::Duration::from_secs(1);
+        while !folder.store.advance_prune(&key, &mut plan, budget).unwrap() {}
+        let everything = PruneGoal {
+            object_bytes: u64::MAX,
+            manifest_bytes: u64::MAX,
+        };
+        folder.store.finish_prune(&key, plan, everything).unwrap();
+        while folder.store.drop_retired(budget).unwrap() {}
+
+        // "three" and "two" remain, with their numbers and dates unchanged.
+        let after = folder.file_history(path, None).unwrap();
+        assert_eq!(after.revisions, before.revisions[..2]);
+        assert_eq!(after.saved_at, before.saved_at[..2]);
+        let two = after.revisions[1];
+        assert!(folder.review_file_restore(WHOLE_FOLDER, after.current, two).is_err());
+        assert!(folder.review_file_restore(path, after.current, before.revisions[2]).is_err());
+        let review = folder.review_file_restore(path, after.current, two).unwrap();
+        folder.restore_file(&review, || Ok(()), publish).unwrap();
+        let restored = folder.entry(path).unwrap().unwrap().target;
+        let mut bytes = Vec::new();
+        folder.read(&restored, &mut bytes).unwrap();
+        assert_eq!(bytes, b"two");
     }
 
     #[test]

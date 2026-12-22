@@ -5,6 +5,8 @@ use std::{path::Path, time::Duration};
 
 use sha2::{Digest, Sha256};
 
+use vault_protocol::broker::recovery::{PACKAGE_BYTES, UNLOCK_BYTES, locate_file};
+
 use crate::{
     configure::{self, Reserved},
     install::{self, SERVICE},
@@ -13,7 +15,6 @@ use crate::{
 };
 
 pub const CHECK_FILE: &str = "Mexasafe-backup-check.txt";
-const TIMEOUT: Duration = Duration::from_secs(300);
 
 pub struct Options {
     pub backup: String,
@@ -109,6 +110,81 @@ fn parse_check(text: &str) -> Result<Check> {
     }
 }
 
+/// A protected folder in the backup, from its authenticated ledger (ADR 0823).
+#[derive(Clone, Debug, PartialEq)]
+struct Folder {
+    collection: [u8; 16],
+    generation: [u8; 16],
+    anchor: [u8; 16],
+    mounted: bool,
+    path: String,
+}
+
+/// The folder to restore first, and the others. The first is the one setup
+/// made, unless it was never used or the user stopped protecting it.
+fn parse_folders(text: &str, check: &Check) -> Result<(Folder, Vec<Folder>)> {
+    const INVALID: &str = "The list of folders in the backup is not valid.";
+    let mut folders = Vec::new();
+    for line in text.lines() {
+        let [collection, generation, anchor, state, path] =
+            line.splitn(5, '\t').collect::<Vec<_>>()[..]
+        else {
+            return Err(INVALID.into());
+        };
+        let collection = id(collection).map_err(|_| INVALID)?;
+        folders.push(Folder {
+            collection,
+            generation: id(generation).map_err(|_| INVALID)?,
+            anchor: match id(anchor) {
+                Ok(anchor) => anchor,
+                // Only the check file names the first folder's anchor.
+                Err(_) if collection == check.collection => check.folder,
+                Err(_) => return Err("The backup holds a folder that it does not describe.".into()),
+            },
+            mounted: state == "mounted",
+            path: path.to_owned(),
+        });
+    }
+    let primary = |folder: &Folder| folder.collection == check.collection;
+    let first = folders
+        .iter()
+        .position(|folder| folder.mounted && primary(folder))
+        .or_else(|| folders.iter().position(|folder| folder.mounted))
+        .or_else(|| folders.iter().position(primary))
+        .ok_or("The backup holds no protected folder.")?;
+    let first = folders.remove(first);
+    Ok((first, folders))
+}
+
+/// Where another folder goes on this PC: its old place, or beside the first
+/// folder under its old name.
+fn place(old: &str, first: &str, usable: impl Fn(&str) -> bool) -> Result<String> {
+    if !old.is_empty() && usable(old) {
+        return Ok(old.to_owned());
+    }
+    let parent = first.rsplit_once('\\').map_or(first, |(parent, _)| parent);
+    let name = match old.rsplit_once('\\') {
+        Some((_, name)) if !name.is_empty() => name,
+        _ => "Mexasafe",
+    };
+    std::iter::once(format!("{parent}\\{name}"))
+        .chain((2..100).map(|number| format!("{parent}\\{name} {number}")))
+        .find(|path| usable(path))
+        .ok_or_else(|| format!("No free place was found for the folder {name}."))
+}
+
+fn overlaps(left: &str, right: &str) -> bool {
+    let (left, right) = (left.to_lowercase(), right.to_lowercase());
+    Path::new(&left).starts_with(&right) || Path::new(&right).starts_with(&left)
+}
+
+fn empty_or_missing(path: &str) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// The copy's checkpoint receipt: 64 hex digits and a line end.
 fn checkpoint(backup: &str) -> Result<String> {
     let bytes =
@@ -141,6 +217,79 @@ fn find_check() -> Result<String> {
     }
 }
 
+/// Make sure the owner can read one recovery file of exactly `length` bytes.
+/// Setup on the old PC limited the unlock keys to that PC's user, who has no
+/// account here, so an unreadable file is given to this PC's owner.
+fn open_recovery_file(path: &str, length: u64, owner: &str, installer: &str) -> Result<()> {
+    let check = || -> std::io::Result<bool> {
+        let metadata = std::fs::File::open(path)?.metadata()?;
+        Ok(metadata.is_file() && metadata.len() == length)
+    };
+    // An administrator can read files that the owner's own programs cannot.
+    let needs_access = match check() {
+        Ok(true) => !win::account_can_read(path, owner)?,
+        Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        Ok(false) => false,
+    };
+    let readable = match needs_access {
+        true => {
+            // Recovery files live outside the Windows drive on a new PC. The
+            // check file could name anything, so never reset files there.
+            let windows = win::system_windows_directory()?;
+            if path.as_bytes()[..1].eq_ignore_ascii_case(&windows.as_bytes()[..1]) {
+                return Err(format!(
+                    "The folder owner cannot read {path}. Move it to a separate drive and try again."
+                ));
+            }
+            let second = if installer == owner {
+                String::new()
+            } else {
+                format!("(A;;FA;;;{installer})")
+            };
+            win::take_over_file(
+                path,
+                &format!("O:{owner}D:P(A;;FA;;;{owner}){second}(A;;FA;;;SY)"),
+                length,
+            )?;
+            println!("Gave this PC's owner access to {path}");
+            check()
+        }
+        false => check(),
+    };
+    match readable {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("{path} is not a Mexasafe recovery file.")),
+        Err(error) => Err(format!("Could not read {path}: {error}")),
+    }
+}
+
+/// Resolve and open every recovery file before anything is installed.
+fn prepare_material(check: &mut Check, check_path: &str, options: &setup::Options) -> Result<()> {
+    let find = |recorded: &str, beside: Option<&str>| {
+        locate_file(recorded, beside, |path| Path::new(path).is_file())
+            .map_err(|error| format!("{recorded}: {error}"))
+    };
+    let owner = setup::owner(options)?.sid;
+    let installer = win::current_user()?.sid;
+    for material in [&mut check.custodian, &mut check.recovery] {
+        material.package = find(&material.package, None)?;
+        material.unlock = find(&material.unlock, Some(check_path))?;
+        if material.package.as_bytes()[..1].eq_ignore_ascii_case(&material.unlock.as_bytes()[..1]) {
+            return Err(format!(
+                "{} and {} are on the same drive. Put the recovery package on a different drive from the unlock key.",
+                material.package, material.unlock
+            ));
+        }
+        for (path, length) in [
+            (&material.package, PACKAGE_BYTES),
+            (&material.unlock, UNLOCK_BYTES),
+        ] {
+            open_recovery_file(path, length as u64, &owner, &installer)?;
+        }
+    }
+    Ok(())
+}
+
 /// Copy regular files and folders; setup refuses links in the backup copy.
 fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
     let metadata =
@@ -163,7 +312,13 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
 
 /// The policy whose ledger and collection are the staged restore, with the
 /// review and `restored-vault` rows that `promote-restored-vault` requires.
-fn candidate(record: &str, data: &str, check: &Check, checkpoint: &str) -> Result<String> {
+fn candidate(
+    record: &str,
+    data: &str,
+    check: &Check,
+    others: &[Folder],
+    checkpoint: &str,
+) -> Result<String> {
     let hex = |bytes: &[u8]| manifest::hex(bytes);
     let (vault, collection, generation) = (
         hex(&check.vault),
@@ -183,16 +338,26 @@ fn candidate(record: &str, data: &str, check: &Check, checkpoint: &str) -> Resul
         format!("\nvault\t{vault}\t{data}\\Ledger\n"),
         format!("\nvault\t{vault}\t{stage}\\ledger\n"),
     )?;
-    let text = replace(
+    // The service names collection folders in lowercase (`collection_path`).
+    let staged = |collection: &str, generation: &str| {
+        format!("\\collection-{collection}-{generation}\\vault.db\n").to_ascii_lowercase()
+    };
+    let mut text = replace(
         text,
         format!("\ncollection\t{vault}\t{collection}\t{data}\\Collection\\vault.mexa\n"),
-        // The service names collection folders in lowercase (`collection_path`).
         format!(
-            "\ncollection\t{vault}\t{collection}\t{stage}\\collection-{}-{}\\vault.db\n",
-            collection.to_ascii_lowercase(),
-            generation.to_ascii_lowercase()
+            "\ncollection\t{vault}\t{collection}\t{stage}{}",
+            staged(&collection, &generation)
         ),
     )?;
+    for folder in others {
+        let collection = hex(&folder.collection).to_ascii_lowercase();
+        text = replace(
+            text,
+            format!("\t{}\n", configure::added_store(data, &collection)),
+            format!("\t{stage}{}", staged(&collection, &hex(&folder.generation))),
+        )?;
+    }
     Ok(format!(
         "{text}restore-review\t{vault}\t{checkpoint}\nrestored-vault\t{vault}\t{stage}\t{checkpoint}\t{}\n",
         hex(&check.principal)
@@ -200,36 +365,53 @@ fn candidate(record: &str, data: &str, check: &Check, checkpoint: &str) -> Resul
 }
 
 /// The rows that let `restore-vault` stage the copy from service storage.
-fn restore_rows(data: &str, name: &str, check: &Check, checkpoint: &str) -> String {
+fn restore_rows(
+    data: &str,
+    name: &str,
+    check: &Check,
+    others: &[Folder],
+    checkpoint: &str,
+) -> String {
     let hex = |bytes: &[u8]| manifest::hex(bytes);
     let (vault, root) = (hex(&check.vault), format!("{data}\\Restore"));
     let c = &check.custodian;
+    let principal = hex(&check.principal);
+    // One recovery package opens every folder of the vault.
+    let keys: String = std::iter::once((&check.collection, &check.generation))
+        .chain(others.iter().map(|other| (&other.collection, &other.generation)))
+        .map(|(collection, generation)| {
+            format!(
+                "restore-collection-key\t{vault}\t{}\t{}\t{principal}\t{root}\\material\\recovery.mxrec\t{root}\\material\\recovery.key\n",
+                hex(collection),
+                hex(generation)
+            )
+        })
+        .collect();
     format!(
         "vault-restore\t{vault}\t{root}\\source\\{name}\t{root}\\vault\t{checkpoint}\t{}\t{}\t{}\t{root}\\material\\custodian.mxrec\t{root}\\material\\custodian.key\n\
-         restore-collection-key\t{vault}\t{}\t{}\t{}\t{root}\\material\\recovery.mxrec\t{root}\\material\\recovery.key\n\
-         restore-review\t{vault}\t{checkpoint}\n",
+         {keys}restore-review\t{vault}\t{checkpoint}\n",
         hex(&c.principal),
         hex(&c.record),
         hex(&c.generation),
-        hex(&check.collection),
-        hex(&check.generation),
-        hex(&check.principal),
     )
 }
 
 fn step(args: &[&str]) -> Result<()> {
     println!("{} ...", args[0]);
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    maintenance::run(&args, TIMEOUT)
+    maintenance::run(&args, maintenance::NO_LIMIT)
 }
 
 pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
+    if !win::is_elevated() {
+        return Err("Run mexasafe-setup from an elevated (administrator) prompt.".into());
+    }
     let check_path = match &options.check {
         Some(path) => path.clone(),
         None => find_check()?,
     };
     println!("Using {check_path}");
-    let check = parse_check(
+    let mut check = parse_check(
         &std::fs::read_to_string(&check_path)
             .map_err(|e| format!("Could not read {check_path}: {e}"))?,
     )?;
@@ -243,17 +425,13 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
         return Err(format!("{backup} is not a Mexasafe backup copy."));
     }
     let checkpoint = checkpoint(backup)?;
-    for file in [
-        &check.custodian.package,
-        &check.custodian.unlock,
-        &check.recovery.package,
-        &check.recovery.unlock,
-    ] {
-        if !Path::new(file).is_file() {
-            return Err(format!(
-                "{file} is missing. Plug in your recovery drive and the drive with the recovery packages."
-            ));
-        }
+    prepare_material(&mut check, &check_path, &options.setup)?;
+    if options.protected_folder.is_none()
+        && setup::owner(&options.setup)?.sid != win::current_user()?.sid
+    {
+        return Err(
+            "Supply --protected-folder when restoring another Windows owner's vault.".into(),
+        );
     }
 
     setup::run_with(
@@ -267,12 +445,63 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
             generation: check.generation,
         }),
     )?;
+    restore_into(options, check, &check_path, (backup, &name), &checkpoint).map_err(|error| {
+        if setup::is_unfinished() {
+            format!("{error}\nThe restore did not finish. Your backup and recovery files are still complete. Run restore again: it removes this unfinished installation and starts over.")
+        } else {
+            error
+        }
+    })
+}
+
+fn restore_into(
+    options: &Options,
+    mut check: Check,
+    check_path: &str,
+    (backup, name): (&str, &str),
+    checkpoint: &str,
+) -> Result<()> {
     let (key, original, installed) = configure::installed_policy()?;
     let generation = key
         .get("SetupGeneration")?
         .map(|(_, data)| data)
         .unwrap_or_default();
-    let scope = configure::scope(&original, &generation)?;
+    let mut scope = configure::scope(&original, &generation)?;
+    // The tool opens the backup's ledger here, out of reach of the user's programs.
+    let scratch = format!(
+        "{}\\Mexasafe.restore.{}",
+        win::program_files()?,
+        win::new_guid()?
+    );
+    win::create_directory(&scratch, install::PRIVATE_DACL)?;
+    let ledger = format!("{scratch}\\ledger");
+    let listed = configure::recovery_tool_output(
+        &installed,
+        &[
+            "list-backup-folders",
+            check_path,
+            backup,
+            checkpoint,
+            &ledger,
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    let listed = listed?;
+    let (first, others) = parse_folders(&listed, &check)?;
+    // Setup installed around the folder in the check file. When that one has
+    // no files, another takes its place. The random identifiers occur nowhere else.
+    let original = String::from_utf8(original)
+        .map_err(|_| "The installed policy is not UTF-8.")?
+        .replace(
+            &manifest::hex(&check.collection),
+            &manifest::hex(&first.collection),
+        )
+        .into_bytes();
+    scope.collection = manifest::hex(&first.collection).to_ascii_lowercase();
+    scope.generation = manifest::hex(&first.generation);
+    check.collection = first.collection;
+    check.generation = first.generation;
+    check.folder = first.anchor;
     let data = configure::data_directory(&original)?;
     let configure = configure::Options {
         recovery_key: check.recovery.unlock.clone(),
@@ -285,6 +514,33 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
         return Err(format!(
             "{folder} is not empty. Move its files elsewhere first; the restored files appear there when you unlock."
         ));
+    }
+    // Choose every place before staging, so a problem costs little.
+    let mut places = vec![folder.clone()];
+    let mut added = String::new();
+    for other in &others {
+        let ids = [&other.collection, &other.generation, &other.anchor];
+        if !other.mounted {
+            added += &configure::added_folder_rows(&scope, &data, ids, None);
+            continue;
+        }
+        let path = place(&other.path, &folder, |path| {
+            let candidate = configure::Options {
+                recovery_key: configure.recovery_key.clone(),
+                recovery_package: configure.recovery_package.clone(),
+                aaguid: None,
+                protected_folder: Some(path.to_owned()),
+            };
+            let parent = Path::new(path).parent().and_then(Path::to_str);
+            configure::protected_folder(&candidate, &scope, &installed, &original).is_ok()
+                && empty_or_missing(path)
+                && !places.iter().any(|taken| overlaps(taken, path))
+                && parent.is_some_and(|parent| {
+                    win::account_can_read(parent, &scope.owner_sid).unwrap_or(false)
+                })
+        })?;
+        added += &configure::added_folder_rows(&scope, &data, ids, Some(&path));
+        places.push(path);
     }
     let (c, r) = (&check.custodian, &check.recovery);
     let seal = configure::recovery_tool_output(
@@ -322,8 +578,9 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
         (&installed, &original, &folder),
         seal,
     )?;
-    let record = String::from_utf8(record).map_err(|_| "The rebuilt policy is not UTF-8.")?;
-    let candidate = candidate(&record, &data, &check, &checkpoint)?;
+    let record =
+        String::from_utf8(record).map_err(|_| "The rebuilt policy is not UTF-8.")? + &added;
+    let candidate = candidate(&record, &data, &check, &others, checkpoint)?;
 
     if win::service_state(SERVICE)?.is_some_and(|state| state.0 != 1) {
         win::stop_service(SERVICE, Duration::from_secs(60))?;
@@ -339,7 +596,7 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
         std::fs::create_dir(Path::new(&import).join("source")).map_err(|e| e.to_string())?;
         copy_tree(
             Path::new(backup),
-            &Path::new(&import).join("source").join(&name),
+            &Path::new(&import).join("source").join(name),
         )?;
         let material = Path::new(&import).join("material");
         std::fs::create_dir(&material).map_err(|e| e.to_string())?;
@@ -355,7 +612,7 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
             let _lock = win::Maintenance::acquire()?;
             let restoring = format!(
                 "{record}{}",
-                restore_rows(&data, &name, &check, &checkpoint)
+                restore_rows(&data, name, &check, &others, checkpoint)
             );
             key.set_binary("VaultBackupPolicy", &backup_policy)?;
             key.set_binary("Configuration", restoring.as_bytes())?;
@@ -385,16 +642,32 @@ pub fn run(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
     restored?;
     discarded?;
     step(&["verify-installation"])?;
+    setup::finished()?;
     win::set_start_type(
         SERVICE,
         windows_sys::Win32::System::Services::SERVICE_AUTO_START,
     )?;
     win::start_service(SERVICE, Duration::from_secs(60))?;
     if let Err(error) = install::register_backup_task(&scope.owner_sid, &installed, vault) {
+        crate::wizard::task_warning(&error.to_string());
         println!("Warning: {error} Use Back up vault… in Mexasafe instead.");
     }
     println!("Vault {vault} was restored from {backup}.");
-    println!("Protected folder {folder}");
+    for (path, old) in places
+        .iter()
+        .zip(std::iter::once(&first).chain(others.iter().filter(|other| other.mounted)))
+    {
+        println!("Protected folder {path}");
+        if !old.path.is_empty() && !old.path.eq_ignore_ascii_case(path) {
+            println!("  It was at {} on the old PC.", old.path);
+        }
+    }
+    let stopped = others.iter().filter(|other| !other.mounted).count();
+    if stopped > 0 {
+        println!(
+            "{stopped} folder(s) you had stopped protecting stay in the vault but are not mounted."
+        );
+    }
     println!(
         "The restore locked the old security key. As the folder owner, run:\n  vault-cli recover {vault} {} \"{}\" --confirm-revoke < \"{}\"\nthen vault-cli unlock-folder {vault} {}",
         manifest::hex(&check.credential),
@@ -431,6 +704,26 @@ mod tests {
     }
 
     #[test]
+    fn a_readable_file_must_have_the_exact_recovery_length() {
+        let path = std::env::temp_dir().join(format!("mexasafe-length-{}", std::process::id()));
+        std::fs::write(&path, [7; 32]).unwrap();
+        let text = path.to_str().unwrap();
+        let owner = win::current_user().unwrap().sid;
+        assert!(open_recovery_file(text, 32, &owner, &owner).is_ok());
+        assert!(open_recovery_file(text, 80, &owner, &owner).is_err());
+        // Readable here but not by the owner: setup would change permissions,
+        // which it must never do on the Windows drive.
+        let windows = win::system_windows_directory().unwrap();
+        if text[..1].eq_ignore_ascii_case(&windows[..1]) {
+            let other = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+            let error = open_recovery_file(text, 32, other, &owner).unwrap_err();
+            assert!(error.contains("separate drive"), "{error}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(open_recovery_file(text, 32, &owner, &owner).is_err());
+    }
+
+    #[test]
     fn check_file_names_every_restore_identifier() {
         let check = parse_check(&sample()).unwrap();
         assert_eq!(check.vault, [4; 16]);
@@ -459,7 +752,7 @@ mod tests {
             "MexasafeBrokerPolicy\t1\nvault\t{vault}\tC:\\D\\Ledger\ncollection\t{vault}\t{collection}\tC:\\D\\Collection\\vault.mexa\nenrollment\tx\n"
         );
         let checkpoint = "cd".repeat(32);
-        let text = candidate(&record, "C:\\D", &check, &checkpoint).unwrap();
+        let text = candidate(&record, "C:\\D", &check, &[], &checkpoint).unwrap();
         assert!(text.contains(&format!(
             "\nvault\t{vault}\tC:\\D\\Restore\\vault\\ledger\n"
         )));
@@ -476,11 +769,12 @@ mod tests {
                 &record.replace("Ledger", "Other"),
                 "C:\\D",
                 &check,
+                &[],
                 &checkpoint
             )
             .is_err()
         );
-        let rows = restore_rows("C:\\D", "Mexasafe backup 1", &check, &checkpoint);
+        let rows = restore_rows("C:\\D", "Mexasafe backup 1", &check, &[], &checkpoint);
         assert!(rows.starts_with(&format!(
             "vault-restore\t{vault}\tC:\\D\\Restore\\source\\Mexasafe backup 1\tC:\\D\\Restore\\vault\t{checkpoint}\t{}",
             "1A".repeat(16)
@@ -490,5 +784,179 @@ mod tests {
             "09".repeat(16),
             "03".repeat(16)
         )));
+    }
+
+    #[test]
+    fn every_folder_in_the_backup_is_rebuilt() {
+        let mut check = parse_check(&sample()).unwrap();
+        let hex = |byte: &str| byte.repeat(16);
+        let zero = "0".repeat(32);
+        let line = |collection: &str, anchor: &str, state: &str, path: &str| {
+            format!(
+                "{}\t{}\t{anchor}\t{state}\t{path}\n",
+                hex(collection),
+                hex("a9")
+            )
+        };
+        let text = [
+            line("05", &zero, "mounted", ""),
+            line("a5", &hex("ad"), "mounted", r"D:\Work"),
+            line("b5", &hex("bd"), "stopped", r"D:\Old"),
+        ];
+        let (first, others) = parse_folders(&text.concat(), &check).unwrap();
+        assert_eq!(
+            (first.collection, first.anchor),
+            (check.collection, check.folder)
+        );
+        assert_eq!(others.len(), 2);
+        assert!(others[0].mounted && !others[1].mounted);
+        // A stopped or unused first folder gives its place to a mounted one.
+        let stopped = text.concat().replacen("mounted", "stopped", 1);
+        assert_eq!(
+            parse_folders(&stopped, &check).unwrap().0.collection,
+            [0xa5; 16]
+        );
+        assert_eq!(
+            parse_folders(&text[1], &check).unwrap().0.anchor,
+            [0xad; 16]
+        );
+        assert!(parse_folders(&line("a5", &zero, "mounted", ""), &check).is_err());
+        assert!(parse_folders("", &check).is_err());
+
+        let scope = configure::Scope {
+            owner_sid: "S-1-5-21-1-2-3-1001".into(),
+            principal: hex("03"),
+            vault: hex("04"),
+            collection: hex("05"),
+            generation: hex("09"),
+        };
+        let mut record = format!(
+            "MexasafeBrokerPolicy\t1\nvault\t{0}\tC:\\D\\Ledger\ncollection\t{0}\t{1}\tC:\\D\\Collection\\vault.mexa\n",
+            hex("04"),
+            hex("05")
+        );
+        for other in &others {
+            let ids = [&other.collection, &other.generation, &other.anchor];
+            let path = other.mounted.then_some(other.path.as_str());
+            record += &configure::added_folder_rows(&scope, "C:\\D", ids, path);
+        }
+        assert!(record.contains(&format!(
+            "protected-folder-mount\t{}\t{}\tD:\\Work\n",
+            hex("04"),
+            hex("a5")
+        )));
+        assert!(!record.contains("D:\\Old"));
+        check.generation = [0xa9; 16];
+        let checkpoint = "cd".repeat(32);
+        let text = candidate(&record, "C:\\D", &check, &others, &checkpoint).unwrap();
+        for collection in ["05", "a5", "b5"] {
+            assert!(text.contains(&format!(
+                "\t{}\tC:\\D\\Restore\\vault\\collection-{0}-{1}\\vault.db\n",
+                hex(collection),
+                hex("a9")
+            )));
+        }
+        assert!(!text.contains("vault.mexa"));
+        let rows = restore_rows("C:\\D", "Copy", &check, &others, &checkpoint);
+        assert_eq!(rows.matches("restore-collection-key\t").count(), 3);
+        assert!(rows.ends_with(&format!("restore-review\t{}\t{checkpoint}\n", hex("04"))));
+    }
+
+    /// The service parses the same file (`a_restore_of_three_folders_parses`),
+    /// so the two crates cannot drift apart. Set MEXASAFE_UPDATE_FIXTURE to
+    /// write it again after an intended change.
+    #[test]
+    fn the_rebuilt_policy_matches_the_one_the_service_accepts() {
+        let check = parse_check(&sample()).unwrap();
+        let hex = |byte: &str| byte.repeat(16);
+        let scope = configure::Scope {
+            owner_sid: "S-1-5-21-1-2-3-1001".into(),
+            principal: hex("03"),
+            vault: hex("04"),
+            collection: hex("05"),
+            generation: hex("09"),
+        };
+        let reserved = Reserved {
+            credential: check.credential,
+            custodian: check.recovery.principal,
+            recovery_record: check.recovery.record,
+            recovery_key: check.recovery.generation,
+            folder: check.folder,
+            desktop: check.desktop,
+            backup_custodian: check.custodian.principal,
+            backup_record: check.custodian.record,
+            backup_key: check.custodian.generation,
+        };
+        let installed = r"C:\Program Files\Mexasafe";
+        let ids = setup::Ids {
+            prompt: [2; 16],
+            principal: check.principal,
+            vault: check.vault,
+            collection: check.collection,
+            generation: check.generation,
+        };
+        let data = r"C:\ProgramData\Mexasafe";
+        let layout = setup::Layout { data: data.into() };
+        let explorer = r"C:\Windows\explorer.exe";
+        let mut record = setup::phase_one_policy(
+            &ids,
+            installed,
+            &layout,
+            &scope.owner_sid,
+            explorer,
+            [6; 32],
+        );
+        record +=
+            &configure::phase_two_rows(&scope, &reserved, &check.aaguid, installed, &[]).join("\n");
+        record += &format!(
+            "\nprotected-folder-mount\t{}\t{}\tD:\\First\n",
+            hex("04"),
+            hex("05")
+        );
+        let folder = |byte: u8, mounted| Folder {
+            collection: [byte; 16],
+            generation: [byte + 1; 16],
+            anchor: [byte + 2; 16],
+            mounted,
+            path: format!("D:\\Folder {byte:02x}"),
+        };
+        let others = [folder(0xa0, true), folder(0xb0, false)];
+        for other in &others {
+            let ids = [&other.collection, &other.generation, &other.anchor];
+            let path = other.mounted.then_some(other.path.as_str());
+            record += &configure::added_folder_rows(&scope, data, ids, path);
+        }
+        let checkpoint = "cd".repeat(32);
+        let text = format!(
+            "{record}{}=====\n{}",
+            restore_rows(data, "Copy", &check, &others, &checkpoint),
+            candidate(&record, data, &check, &others, &checkpoint).unwrap()
+        );
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vault-service/fixtures/restored-folders.policy");
+        if std::env::var_os("MEXASAFE_UPDATE_FIXTURE").is_some() {
+            std::fs::write(&fixture, &text).unwrap();
+        }
+        let expected = std::fs::read_to_string(fixture)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(text == expected, "restored-folders.policy is out of date");
+    }
+
+    #[test]
+    fn a_folder_returns_to_its_old_place_or_beside_the_first() {
+        let first = r"C:\Users\New\Documents\Mexasafe";
+        assert_eq!(place(r"D:\Work", first, |_| true).unwrap(), r"D:\Work");
+        let beside = |path: &str| path.starts_with(r"C:\Users\New");
+        let old = r"C:\Users\Old\Documents\Work";
+        assert_eq!(
+            place(old, first, beside).unwrap(),
+            r"C:\Users\New\Documents\Work"
+        );
+        assert_eq!(
+            place("", first, |path| !overlaps(path, first)).unwrap(),
+            r"C:\Users\New\Documents\Mexasafe 2"
+        );
+        assert!(overlaps(r"C:\A", r"c:\a\B") && !overlaps(r"C:\A", r"C:\AB"));
     }
 }

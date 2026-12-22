@@ -110,6 +110,33 @@ pub(super) fn publish_workspace_delivery_timeout(
     );
 }
 
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(super) fn publish_folder_idle_lock(session: vault_protocol::SessionId, minutes: u32) {
+    publish(
+        "MexasafeApplications",
+        4215,
+        EVENTLOG_INFORMATION_TYPE,
+        session.0,
+        "folder-idle-lock",
+        &format!("limit-minutes={minutes}"),
+    );
+}
+
+/// Saves that wait for room, and history deleted to make it (ADR 0822).
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(crate) fn publish_protected_storage(
+    session: vault_protocol::SessionId,
+    state: &str,
+    reason: &str,
+) {
+    let severity = if matches!(state, "history-deleted" | "save-completed") {
+        EVENTLOG_INFORMATION_TYPE
+    } else {
+        EVENTLOG_WARNING_TYPE
+    };
+    publish("MexasafeApplications", 4216, severity, session.0, state, reason);
+}
+
 pub(super) fn publish_workspace_lifecycle_failure(
     profile: ProfileId,
     session: vault_protocol::SessionId,

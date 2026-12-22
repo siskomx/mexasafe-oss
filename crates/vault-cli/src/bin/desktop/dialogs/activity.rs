@@ -1,3 +1,4 @@
+use crate::window::home::tr;
 use std::ptr::null;
 
 use vault_protocol::{
@@ -68,7 +69,7 @@ pub(crate) fn show_vault_activity(
     // SAFETY: The aligned template and activity data remain live throughout the native dialog.
     let result = unsafe {
         if InitCommonControlsEx(&controls) == 0 {
-            return Err("Could not initialize the vault activity table.");
+            return Err(tr("Could not initialize the vault activity table.", "No se pudo iniciar la tabla de actividad de la bóveda."));
         }
         DialogBoxIndirectParamW(
             GetModuleHandleW(null()),
@@ -86,7 +87,7 @@ pub(crate) fn show_vault_activity(
             Ok(ActivityAction::ReviewRecovery(activity.recovery.unwrap()))
         }
         IDCANCEL => Ok(ActivityAction::Close),
-        _ => Err("Could not display vault activity."),
+        _ => Err(tr("Could not display vault activity.", "No se pudo mostrar la actividad de la bóveda.")),
     }
 }
 
@@ -132,34 +133,35 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
             let action = if activity.can_install {
                 ""
             } else {
-                "\r\nAdministrator installation required."
+                tr("\r\nAdministrator installation required.", "\r\nSe necesita un administrador para instalar.")
             };
             (
-                wide_static!("Update available"),
-                format!(
+                localized_wide!("Update available", "Actualización disponible"),
+                localized_format!(
                     "Publisher verified during review.\r\nRelease {}{action}",
+                    "Editor verificado en la revisión.\r\nVersión {}{action}",
                     update.candidate_version
                 ),
             )
         }
         Some(UpdateReview::NoneAvailable) => (
-            wide_static!("No reviewed update"),
-            "Your administrator can review a signed release.".to_owned(),
+            localized_wide!("No reviewed update", "Sin actualización revisada"),
+            tr("Your administrator can review a signed release.", "El administrador puede revisar una versión firmada.").to_owned(),
         ),
         Some(UpdateReview::InProgress { candidate_version }) => (
-            wide_static!("Update in progress"),
-            format!("An administrator must resume maintenance for release {candidate_version}."),
+            localized_wide!("Update in progress", "Actualizando"),
+            localized_format!("An administrator must resume maintenance for release {candidate_version}.", "Un administrador debe reanudar el mantenimiento de la versión {candidate_version}."),
         ),
         None => (
-            wide_static!("Status unavailable"),
-            "Open Update details to check again.".to_owned(),
+            localized_wide!("Status unavailable", "Estado no disponible"),
+            tr("Open Update details to check again.", "Abre Detalles para volver a consultar.").to_owned(),
         ),
     };
     let status: Vec<_> = status.encode_utf16().chain([0]).collect();
     let controls = [
         (
             wide_static!("STATIC"),
-            wide_static!("Vault activity"),
+            localized_wide!("Vault activity", "Actividad de la bóveda"),
             0,
             HEADING,
             [12, 9, 300, 22],
@@ -167,9 +169,9 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         (
             wide_static!("STATIC"),
             if activity.entries.is_empty() {
-                wide_static!("No recent activity for your account in this vault.")
+                localized_wide!("No recent activity for your account in this vault.", "No hay actividad reciente de tu cuenta en esta bóveda.")
             } else {
-                wide_static!("Recent events for your account in this vault.")
+                localized_wide!("Recent events for your account in this vault.", "Eventos recientes de tu cuenta en esta bóveda.")
             },
             0,
             0,
@@ -177,7 +179,7 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Update details"),
+            localized_wide!("Update details", "Detalles"),
             WS_TABSTOP,
             UPDATE_DETAILS,
             [368, 10, 96, 18],
@@ -191,7 +193,7 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Release update"),
+            localized_wide!("Release update", "Actualización"),
             BS_GROUPBOX as u32,
             0,
             [332, 52, 132, 122],
@@ -212,28 +214,28 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Install update"),
+            localized_wide!("Install update", "Instalar"),
             WS_TABSTOP | BS_OWNERDRAW as u32,
             INSTALL_UPDATE,
             [341, 144, 114, 21],
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Refresh"),
+            localized_wide!("Refresh", "Actualizar"),
             WS_TABSTOP,
             REFRESH,
             [12, 183, 68, 17],
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Review vault recovery"),
+            localized_wide!("Review vault recovery", "Revisar recuperación"),
             WS_TABSTOP,
             REVIEW_RECOVERY,
             [89, 183, 116, 17],
         ),
         (
             wide_static!("BUTTON"),
-            wide_static!("Close"),
+            localized_wide!("Close", "Cerrar"),
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
             IDCANCEL,
             [394, 183, 70, 17],
@@ -244,7 +246,7 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
     }
     // SAFETY: These child controls and fonts belong to the dialog's UI thread.
     unsafe {
-        SetWindowTextW(window, wide_static!("Mexasafe · Vault activity"));
+        SetWindowTextW(window, localized_wide!("Mexasafe · Vault activity", "Mexasafe · Actividad de la bóveda"));
         SendMessageW(
             GetDlgItem(window, HEADING),
             WM_SETFONT,
@@ -270,7 +272,7 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         .map(|entry| {
             let (label, outcome) = event_display(entry.event);
             let date =
-                activity_time(entry.unix_seconds).unwrap_or_else(|| "Time unavailable".to_owned());
+                activity_time(entry.unix_seconds).unwrap_or_else(|| tr("Time unavailable", "Sin fecha").to_owned());
             (label, date, outcome)
         })
         .collect();
@@ -278,9 +280,9 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
         window,
         TABLE,
         [
-            (wide_static!("Event"), 152),
-            (wide_static!("Time (UTC)"), 92),
-            (wide_static!("Result"), 60),
+            (localized_wide!("Event", "Evento"), 152),
+            (localized_wide!("Time (UTC)", "Hora (UTC)"), 92),
+            (localized_wide!("Result", "Resultado"), 60),
         ],
         rows.iter()
             .map(|(label, date, outcome)| [*label, date.as_str(), *outcome]),
@@ -289,45 +291,45 @@ fn build(window: HWND, activity: &Activity<'_>) -> bool {
 
 pub(super) fn event_display(event: Event) -> (&'static str, &'static str) {
     match event {
-        Event::KeyEnrolled => ("Security key set up", "Completed"),
-        Event::KeyReplaced => ("Security key replaced", "Completed"),
-        Event::KeyRevoked => ("Security key blocked", "Completed"),
-        Event::RecoveryLocked => ("Recovery locked the lost key", "Recorded"),
-        Event::ExportApproved => ("Export approved", "Approved"),
-        Event::ExportPublished => ("Export completed", "Completed"),
-        Event::ExportFailed => ("Export failed", "Failed"),
-        Event::ExportUnconfirmed => ("Export outcome unconfirmed", "Unconfirmed"),
-        Event::FileRestored => ("File restore completed", "Completed"),
-        Event::RestoreFailed => ("File restore failed", "Failed"),
-        Event::RestoreUnconfirmed => ("File restore outcome unconfirmed", "Unconfirmed"),
-        Event::FileRemoved => ("File removed from vault", "Completed"),
-        Event::RemoveFailed => ("File removal failed", "Failed"),
-        Event::RemoveUnconfirmed => ("File removal outcome unconfirmed", "Unconfirmed"),
-        Event::SharedAccessRevoked => ("Hosted access revoked", "Completed"),
-        Event::SharedAccessReinstated => ("Hosted access reinstated", "Completed"),
-        Event::SessionStarted => ("Protected session started", "Started"),
-        Event::KeyRemoved => ("Security key removed", "Recorded"),
-        Event::BackupVerified => ("Backup verified", "Verified"),
-        Event::RestoredVaultVerified => ("Restored encrypted vault verified", "Verified"),
-        Event::SharedViewDelivered => ("Shared file delivered for viewing", "Delivered"),
-        Event::SharedEditDelivered => ("Shared file delivered for editing", "Delivered"),
-        Event::SharedSaveCommitted => ("Shared file save confirmed", "Completed"),
-        Event::SharedSaveUnconfirmed => ("Shared file save outcome unconfirmed", "Unconfirmed"),
-        Event::RetentionChangeApproved => ("Retention change approved", "Approved"),
-        Event::RetentionChanged => ("Folder retention changed", "Completed"),
-        Event::RetentionChangeFailed => ("Retention change did not complete", "Failed"),
+        Event::KeyEnrolled => (tr("Security key set up", "Llave configurada"), tr("Completed", "Completado")),
+        Event::KeyReplaced => (tr("Security key replaced", "Llave reemplazada"), tr("Completed", "Completado")),
+        Event::KeyRevoked => (tr("Security key blocked", "Llave bloqueada"), tr("Completed", "Completado")),
+        Event::RecoveryLocked => (tr("Recovery locked the lost key", "Recuperación bloqueó la llave perdida"), tr("Recorded", "Registrado")),
+        Event::ExportApproved => (tr("Export approved", "Exportación autorizada"), tr("Approved", "Autorizado")),
+        Event::ExportPublished => (tr("Export completed", "Exportación completada"), tr("Completed", "Completado")),
+        Event::ExportFailed => (tr("Export failed", "Error de exportación"), tr("Failed", "Falló")),
+        Event::ExportUnconfirmed => (tr("Export outcome unconfirmed", "Exportación sin confirmar"), tr("Unconfirmed", "Sin confirmar")),
+        Event::FileRestored => (tr("File restore completed", "Archivo restaurado"), tr("Completed", "Completado")),
+        Event::RestoreFailed => (tr("File restore failed", "Error al restaurar archivo"), tr("Failed", "Falló")),
+        Event::RestoreUnconfirmed => (tr("File restore outcome unconfirmed", "Restauración sin confirmar"), tr("Unconfirmed", "Sin confirmar")),
+        Event::FileRemoved => (tr("File removed from vault", "Archivo eliminado de la bóveda"), tr("Completed", "Completado")),
+        Event::RemoveFailed => (tr("File removal failed", "Error al eliminar archivo"), tr("Failed", "Falló")),
+        Event::RemoveUnconfirmed => (tr("File removal outcome unconfirmed", "Eliminación sin confirmar"), tr("Unconfirmed", "Sin confirmar")),
+        Event::SharedAccessRevoked => (tr("Hosted access revoked", "Acceso compartido revocado"), tr("Completed", "Completado")),
+        Event::SharedAccessReinstated => (tr("Hosted access reinstated", "Acceso compartido restablecido"), tr("Completed", "Completado")),
+        Event::SessionStarted => (tr("Protected session started", "Sesión protegida iniciada"), tr("Started", "Iniciado")),
+        Event::KeyRemoved => (tr("Security key removed", "Llave desconectada"), tr("Recorded", "Registrado")),
+        Event::BackupVerified => (tr("Backup verified", "Respaldo verificado"), tr("Verified", "Verificado")),
+        Event::RestoredVaultVerified => (tr("Restored encrypted vault verified", "Bóveda cifrada restaurada y verificada"), tr("Verified", "Verificado")),
+        Event::SharedViewDelivered => (tr("Shared file delivered for viewing", "Archivo compartido para lectura"), tr("Delivered", "Entregado")),
+        Event::SharedEditDelivered => (tr("Shared file delivered for editing", "Archivo compartido para edición"), tr("Delivered", "Entregado")),
+        Event::SharedSaveCommitted => (tr("Shared file save confirmed", "Guardado compartido confirmado"), tr("Completed", "Completado")),
+        Event::SharedSaveUnconfirmed => (tr("Shared file save outcome unconfirmed", "Guardado compartido sin confirmar"), tr("Unconfirmed", "Sin confirmar")),
+        Event::RetentionChangeApproved => (tr("Retention change approved", "Cambio de retención autorizado"), tr("Approved", "Autorizado")),
+        Event::RetentionChanged => (tr("Folder retention changed", "Retención de carpeta modificada"), tr("Completed", "Completado")),
+        Event::RetentionChangeFailed => (tr("Retention change did not complete", "Error al cambiar la retención"), tr("Failed", "Falló")),
         Event::RetentionChangeUnconfirmed => {
-            ("Retention change outcome unconfirmed", "Unconfirmed")
+            (tr("Retention change outcome unconfirmed", "Cambio de retención sin confirmar"), tr("Unconfirmed", "Sin confirmar"))
         }
-        Event::HistoryPurgeApproved => ("History purge approved", "Approved"),
-        Event::HistoryPurged => ("Folder history purged", "Completed"),
-        Event::HistoryPurgeFailed => ("History purge did not complete", "Failed"),
-        Event::HistoryPurgeUnconfirmed => ("History purge outcome unconfirmed", "Unconfirmed"),
-        Event::CollectionRestoreApproved => ("Folder restore approved", "Approved"),
-        Event::CollectionRestored => ("Folder restored", "Completed"),
-        Event::CollectionRestoreFailed => ("Folder restore did not complete", "Failed"),
+        Event::HistoryPurgeApproved => (tr("History purge approved", "Borrado del historial autorizado"), tr("Approved", "Autorizado")),
+        Event::HistoryPurged => (tr("Folder history purged", "Historial de carpeta borrado"), tr("Completed", "Completado")),
+        Event::HistoryPurgeFailed => (tr("History purge did not complete", "Error al borrar el historial"), tr("Failed", "Falló")),
+        Event::HistoryPurgeUnconfirmed => (tr("History purge outcome unconfirmed", "Borrado del historial sin confirmar"), tr("Unconfirmed", "Sin confirmar")),
+        Event::CollectionRestoreApproved => (tr("Folder restore approved", "Restauración de carpeta autorizada"), tr("Approved", "Autorizado")),
+        Event::CollectionRestored => (tr("Folder restored", "Carpeta restaurada"), tr("Completed", "Completado")),
+        Event::CollectionRestoreFailed => (tr("Folder restore did not complete", "Error al restaurar la carpeta"), tr("Failed", "Falló")),
         Event::CollectionRestoreUnconfirmed => {
-            ("Folder restore outcome unconfirmed", "Unconfirmed")
+            (tr("Folder restore outcome unconfirmed", "Restauración de carpeta sin confirmar"), tr("Unconfirmed", "Sin confirmar"))
         }
     }
 }

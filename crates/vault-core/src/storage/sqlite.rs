@@ -31,7 +31,8 @@ use super::{
     object::{self, ObjectIdentity, VersionId},
     sqlite_access::SharedAccess,
     sqlite_backup as backup, sqlite_edit_checkpoints as edit_checkpoints,
-    sqlite_maintenance as maintenance, sqlite_quota as quota, sqlite_retention as retention,
+    sqlite_maintenance as maintenance, sqlite_prune as prune, sqlite_quota as quota,
+    sqlite_retention as retention,
 };
 
 pub use super::{
@@ -39,12 +40,15 @@ pub use super::{
     sqlite_access::HistoryRetirementLease,
     sqlite_edit_checkpoints::{EditCheckpoint, EditCheckpointScope},
     sqlite_maintenance::Reclaimed,
+    sqlite_prune::{PruneGoal, PrunePlan, PruneRule},
     sqlite_quota::{Budget, QuotaKind, QuotaLimits, QuotaUsage},
     sqlite_retention::RetentionRule,
 };
 
 const APPLICATION_ID: i64 = 0x4d58_5354;
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 10;
+const COMMIT_TIME_SCHEMA_VERSION: i64 = 9;
+const WORKSPACE_SCHEMA_VERSION: i64 = 8;
 const LAST_WRITE_TIME_SCHEMA_VERSION: i64 = 7;
 const VERSION_CREATION_TIME_SCHEMA_VERSION: i64 = 6;
 const RETENTION_RULE_SCHEMA_VERSION: i64 = 5;
@@ -53,7 +57,8 @@ const CHECKPOINT_SCHEMA_VERSION: i64 = 3;
 const QUOTA_SCHEMA_VERSION: i64 = 2;
 const LEGACY_SCHEMA_VERSION: i64 = 1;
 const JOURNAL_SYNC_EXTRA: i64 = 3;
-pub const ROOT_COMMIT_BYTES: u64 = RECORD_BYTES as u64;
+const SEALED_TIME_BYTES: usize = 24 + 8 + 16;
+pub const ROOT_COMMIT_BYTES: u64 = (RECORD_BYTES + SEALED_TIME_BYTES) as u64;
 
 const SCHEMA: &str = "
     CREATE TABLE scope (id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -69,7 +74,8 @@ const SCHEMA: &str = "
     CREATE TABLE manifests (id BLOB PRIMARY KEY CHECK(length(id) = 32),
         body BLOB NOT NULL CHECK(length(body) > 0)) STRICT, WITHOUT ROWID;
     CREATE TABLE commits (sequence INTEGER PRIMARY KEY CHECK(sequence > 0),
-        body BLOB NOT NULL CHECK(length(body) = 112)) STRICT;
+        body BLOB NOT NULL CHECK(length(body) = 112),
+        sealed_time BLOB CHECK(length(sealed_time) = 48)) STRICT;
 ";
 
 #[derive(Debug)]
@@ -280,6 +286,11 @@ impl<'a> VersionWrite<'a> {
     /// Read a retained head while this transaction excludes history changes.
     pub fn head_at(&self, key: &CollectionKey, sequence: u64) -> Result<Head, Error> {
         self.store.head_at(key, sequence)
+    }
+
+    /// Like `head_at`, but also finds kept trees. See `Store::file_head_at`.
+    pub fn file_head_at(&self, key: &CollectionKey, sequence: u64) -> Result<Head, Error> {
+        self.store.file_head_at(key, sequence)
     }
 
     /// Reseal a retained file under the destination's resource ID.
@@ -521,6 +532,7 @@ pub struct PreparedCommit {
     expected_sequence: Option<i64>,
     next: Head,
     record: [u8; RECORD_BYTES],
+    sealed_time: [u8; SEALED_TIME_BYTES],
     replicated: bool,
 }
 
@@ -1106,6 +1118,110 @@ impl Store {
         self.checked_head(key, sequence)
     }
 
+    /// Read a root for looking up single files. Before the retained range this
+    /// finds a kept tree, which holds only some files and must never be
+    /// restored or listed as a complete folder.
+    pub fn file_head_at(&self, key: &CollectionKey, sequence: u64) -> Result<Head, Error> {
+        match self.head_at(key, sequence) {
+            Err(Error::HistoryRetired) => {
+                prune::kept_before(&self.connection, key, sequence.saturating_add(1))?
+                    .filter(|head| head.sequence == sequence)
+                    .ok_or(Error::HistoryRetired)
+            }
+            found => found,
+        }
+    }
+
+    /// Step back through roots and then kept trees, for single files only.
+    pub fn previous_file_head(
+        &self,
+        key: &CollectionKey,
+        current: Head,
+    ) -> Result<Option<Head>, Error> {
+        match self.previous_head(key, current) {
+            Ok(None) | Err(Error::HistoryRetired) => {
+                prune::kept_before(&self.connection, key, current.sequence)
+            }
+            found => found,
+        }
+    }
+
+    /// Start planning which history to delete. See `PruneRule`.
+    pub fn start_prune(
+        &self,
+        key: &CollectionKey,
+        rule: PruneRule,
+    ) -> Result<Option<PrunePlan>, Error> {
+        self.check_scope(key)?;
+        PrunePlan::start(&self.connection, key, rule)
+    }
+
+    /// Continue a plan for about `budget`. True once `finish_prune` can run.
+    pub fn advance_prune(
+        &self,
+        key: &CollectionKey,
+        plan: &mut PrunePlan,
+        budget: Duration,
+    ) -> Result<bool, Error> {
+        self.check_scope(key)?;
+        plan.advance(&self.connection, key, budget)
+    }
+
+    /// Move the history boundary and queue what it retired for deletion.
+    pub fn finish_prune(
+        &mut self,
+        key: &CollectionKey,
+        plan: PrunePlan,
+        goal: PruneGoal,
+    ) -> Result<Reclaimed, Error> {
+        self.check_scope(key)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let reclaimed = plan.finish(&tx, key, goal)?;
+        tx.commit().map_err(Error::DurabilityUnknown)?;
+        Ok(reclaimed)
+    }
+
+    /// Delete queued history for about `budget`. True while some remains.
+    pub fn drop_retired(&mut self, budget: Duration) -> Result<bool, Error> {
+        self.require_available()?;
+        let queued: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM history_retired)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !queued {
+            return Ok(false);
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let more = prune::drop_retired(&tx, budget)?;
+        tx.commit().map_err(Error::DurabilityUnknown)?;
+        Ok(more)
+    }
+
+    /// Bytes inside the database file that new data can reuse.
+    pub fn reusable_bytes(&self) -> Result<u64, Error> {
+        let pages: i64 = self
+            .connection
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+        let size: i64 = self
+            .connection
+            .pragma_query_value(None, "page_size", |row| row.get(0))?;
+        Ok(pages.saturating_mul(size).max(0) as u64)
+    }
+
+    /// Time the service prepared this exact encrypted checkpoint. An old
+    /// commit has no timestamp. The wall clock is never an authority for order.
+    pub fn checkpoint_time(&self, key: &CollectionKey, head: Head) -> Result<Option<NonZeroU64>, Error> {
+        if self.head_at(key, head.sequence)? != head {
+            return Err(Error::Conflict);
+        }
+        commit_time(&self.connection, key, head)
+    }
+
     fn checked_head(&self, key: &CollectionKey, sequence: u64) -> Result<Head, Error> {
         let (root, previous) = read_record(&self.connection, key, sequence)?;
         if sequence == 1 {
@@ -1184,6 +1300,7 @@ impl Store {
             expected_sequence: expected.map(|head| head.sequence as i64),
             next,
             record,
+            sealed_time: seal_time(key, &record)?,
             replicated: false,
         })
     }
@@ -1360,7 +1477,7 @@ fn stage_copy(
     })
 }
 
-fn stage_directory(
+pub(super) fn stage_directory(
     connection: &Connection,
     key: &CollectionKey,
     id: ManifestId,
@@ -1391,6 +1508,58 @@ fn stage_directory(
     quota::add(connection, QuotaKind::Manifest, charged)
 }
 
+pub(super) fn commit_time(
+    connection: &Connection,
+    key: &CollectionKey,
+    head: Head,
+) -> Result<Option<NonZeroU64>, Error> {
+    let (record, sealed): (Vec<u8>, Option<Vec<u8>>) = connection.query_row(
+        "SELECT substr(body,1,113), substr(sealed_time,1,49) FROM commits WHERE sequence=?1",
+        [head.sequence as i64],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some(sealed) = sealed else { return Ok(None) };
+    let record: [u8; RECORD_BYTES] = record.try_into().map_err(|_| Error::InvalidRecord)?;
+    if open_record(key, head.sequence, &record)?.0 != head.root {
+        return Err(Error::InvalidRecord);
+    }
+    let sealed: [u8; SEALED_TIME_BYTES] = sealed.try_into().map_err(|_| Error::InvalidRecord)?;
+    use chacha20poly1305::AeadInOut;
+    let nonce: [u8; 24] = sealed[..24].try_into().unwrap();
+    let mut time: [u8; 8] = sealed[24..32].try_into().unwrap();
+    let tag: [u8; 16] = sealed[32..].try_into().unwrap();
+    key.cipher().decrypt_inout_detached(
+        &nonce.into(), &time_context(&record), time.as_mut_slice().into(), &tag.into(),
+    ).map_err(|_| Error::InvalidRecord)?;
+    Ok(NonZeroU64::new(u64::from_le_bytes(time)))
+}
+
+// Bind the time to the exact commit ciphertext, including its random
+// nonce and authentication tag, even when two revisions share a root.
+fn time_context(record: &[u8; RECORD_BYTES]) -> [u8; 8 + RECORD_BYTES] {
+    let mut aad = [0; 8 + RECORD_BYTES];
+    aad[..8].copy_from_slice(b"MXTIM\0\x01\0");
+    aad[8..].copy_from_slice(record);
+    aad
+}
+
+fn seal_time(key: &CollectionKey, record: &[u8; RECORD_BYTES]) -> Result<[u8; SEALED_TIME_BYTES], Error> {
+    use chacha20poly1305::AeadInOut;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut nonce = [0; 24];
+    getrandom::fill(&mut nonce).map_err(Error::Entropy)?;
+    let mut time = SystemTime::now().duration_since(UNIX_EPOCH)
+        .unwrap_or_default().as_secs().to_le_bytes();
+    let tag = key.cipher().encrypt_inout_detached(
+        &nonce.into(), &time_context(record), time.as_mut_slice().into(),
+    ).map_err(|_| Error::InvalidRecord)?;
+    let mut sealed = [0; SEALED_TIME_BYTES];
+    sealed[..24].copy_from_slice(&nonce);
+    sealed[24..32].copy_from_slice(&time);
+    sealed[32..].copy_from_slice(&tag);
+    Ok(sealed)
+}
+
 fn append_commit(
     connection: &Connection,
     instance: [u8; 16],
@@ -1407,8 +1576,8 @@ fn append_commit(
     }
     quota::add(connection, QuotaKind::Commit, ROOT_COMMIT_BYTES)?;
     connection.execute(
-        "INSERT INTO commits(sequence,body) VALUES(?1,?2)",
-        params![prepared.next.sequence as i64, &prepared.record[..]],
+        "INSERT INTO commits(sequence,body,sealed_time) VALUES(?1,?2,?3)",
+        params![prepared.next.sequence as i64, &prepared.record[..], &prepared.sealed_time[..]],
     )?;
     Ok(())
 }
@@ -1506,6 +1675,8 @@ fn inspect_scope(connection: &Connection, scope: CollectionIdentity) -> Result<O
                 | RETENTION_RULE_SCHEMA_VERSION
                 | VERSION_CREATION_TIME_SCHEMA_VERSION
                 | LAST_WRITE_TIME_SCHEMA_VERSION
+                | WORKSPACE_SCHEMA_VERSION
+                | COMMIT_TIME_SCHEMA_VERSION
                 | SCHEMA_VERSION
         )
     {
@@ -1537,6 +1708,7 @@ fn initialize(
     edit_checkpoints::initialize(&tx, edit_checkpoints::Kind::Workspace)?;
     retention::initialize(&tx)?;
     retention::initialize_rule(&tx)?;
+    prune::initialize(&tx)?;
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.execute(
@@ -1549,6 +1721,9 @@ fn initialize(
 fn migrate(connection: &mut Connection, scope: CollectionIdentity) -> Result<(), Error> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version = inspect_scope(&tx, scope)?.ok_or(Error::UnsupportedDatabase)?;
+    if version < COMMIT_TIME_SCHEMA_VERSION {
+        tx.execute_batch("ALTER TABLE commits ADD COLUMN sealed_time BLOB CHECK(length(sealed_time) = 48)")?;
+    }
     if version == LEGACY_SCHEMA_VERSION {
         quota::initialize(&tx, QuotaLimits::default(), true)?;
     }
@@ -1564,6 +1739,7 @@ fn migrate(connection: &mut Connection, scope: CollectionIdentity) -> Result<(),
     if version <= LAST_WRITE_TIME_SCHEMA_VERSION {
         edit_checkpoints::initialize(&tx, edit_checkpoints::Kind::Workspace)?;
     }
+    prune::initialize(&tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit().map_err(Error::DurabilityUnknown)
 }

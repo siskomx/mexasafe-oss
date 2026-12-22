@@ -1054,7 +1054,14 @@ impl Runtime {
         #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
         {
             self.shared_sources.remove_mount(id);
-            drop(self.protected_mounts.remove(&id));
+            if let Some(mounted) = self.protected_mounts.remove(&id) {
+                // Report the coordinator's winning revocation reason once, after
+                // releasing the mount. A pending child can delay final cleanup.
+                drop(mounted);
+                if let RevokeReason::FolderIdle { minutes } = reason {
+                    super::audit_events::publish_folder_idle_lock(id, minutes);
+                }
+            }
             drop(self.protected_shares.remove(&id));
         }
         if let Some(task) = self.hosting.get(&id) {

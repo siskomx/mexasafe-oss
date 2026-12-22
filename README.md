@@ -52,6 +52,22 @@ and keys. If it stops part way, run the same command again to resume, or add
 `--cancel` to return to the installed release. When the new release has a
 different signer, also pass `--installed-signer-sha256 <old signer>`.
 
+## Set up and restore
+
+Open the installer without arguments to use the guided setup, in English or
+Spanish. Choose a folder to protect or restore from an existing backup. Put
+the recovery key on a removable drive and the recovery package on another
+drive. A test-signed installer also asks for the `SignerSha256` value from the
+release page. A restore brings back every protected folder in the backup. If setup or
+a restore is interrupted, run it again and it starts over.
+
+Lock every protected folder before making a backup. After a restore, approve
+your programs again.
+
+**Before upgrading from 0.1.1 or earlier**, make a backup and keep it. This
+version upgrades a vault's database when it opens it, and earlier versions
+cannot open an upgraded vault.
+
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/),

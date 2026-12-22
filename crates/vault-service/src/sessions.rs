@@ -38,6 +38,7 @@ pub enum RevokeReason {
     LifecycleUncertain,
     Sleep,
     Expired,
+    FolderIdle { minutes: u32 },
     ServiceRestart,
     ServiceStopped,
     OwnerRevoked,

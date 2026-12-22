@@ -7,7 +7,7 @@ use vault_core::{policy::PrincipalId, storage::{envelope::CollectionIdentity, sq
 use vault_protocol::{RequestId, VaultId, broker::protected_policy::{Edit, EditAction, EditRequest}};
 
 use crate::{
-    auth::ledger::{Ledger, ProtectedPolicyEdit, ReleasePhase, ReleaseReceipt, windows_key},
+    auth::ledger::{vault_backup::KnownFolder, Ledger, ProtectedPolicyEdit, ReleasePhase, ReleaseReceipt, windows_key},
     coordinator::ProtectedPolicyScope,
     documents::protected_folder::{EncryptedStopStage, directory_identity, stop_stage_path},
     installed_policy::{self, Policy},
@@ -162,6 +162,17 @@ pub(super) fn prepare_restored_policy(
     if stamp == Some((restored.checkpoint, digest)) {
         return Ok(());
     }
+    // Policy order is stable, but the first folder has no special place here.
+    let folders: Vec<_> = paths.first_imports.values().map(|folder| {
+        let mount = candidate.protected_folder_mounts.get(&(vault, folder.collection.collection));
+        KnownFolder {
+            collection: folder.collection.collection,
+            key_id: folder.collection.key_id,
+            anchor: folder.resource.0,
+            mounted: mount.is_some(),
+            path: mount.and_then(|path| path.to_str()).unwrap_or_default().to_owned(),
+        }
+    }).collect();
     let mut has_mounts = false;
     for &(id, collection) in candidate.protected_folder_mounts.keys() {
         if id != vault {
@@ -191,7 +202,7 @@ pub(super) fn prepare_restored_policy(
             }
         }
     }
-    ledger.reset_detached_restored_policy(restored.checkpoint, digest).map_err(|_| untrusted())
+    ledger.reset_detached_restored_policy(restored.checkpoint, digest, &folders).map_err(|_| untrusted())
 }
 
 pub(super) fn restored_collection_additions(ledger: &Ledger) -> io::Result<Vec<[[u8; 16]; 3]>> {
@@ -291,7 +302,7 @@ pub(in crate::host) fn review_edit(id: RequestId, request: EditRequest<'_>, acto
         Edit::AddProgram { path, signer } => {
             // Launch admission compares this value with the Authenticode leaf signer,
             // so review the same digest rather than the image file hash.
-            if pin_application_image(Path::new(path), None)?.authenticode_signer()? != Some(signer)
+            if pin_application_image(Path::new(path), None)?.program_grant_signer()? != Some(signer)
             {
                 return Err(untrusted());
             }
@@ -428,11 +439,13 @@ fn apply(rows: &mut Vec<String>, policy: &Policy, vault: VaultId, record: &Prote
                 format!("grant\t{actor_id}\t{vault_id}\t{anchor}\tcreate"),
                 format!("grant\t{actor_id}\t{vault_id}\t{anchor}\tbrowse-metadata"),
                 format!("grant\t{actor_id}\t{vault_id}\t{anchor}\trestore"),
+                // Undoing ransomware needs the whole folder, as for the first one.
+                format!("collection-history-grant\t{actor_id}\t{vault_id}\t{collection}\t{generation}\trestore-collection"),
                 format!("protected-folder-mount\t{vault_id}\t{collection}\t{path}"),
             ]);
         }
         Edit::RemoveFolder { path, collection } => {
-            if !paths.first_imports.get(&collection).is_some_and(|folder| folder.operator == record.actor) {
+            if paths.first_imports.get(&collection).is_none_or(|folder| folder.operator != record.actor) {
                 return Err(untrusted());
             }
             let collection = hex(&collection);

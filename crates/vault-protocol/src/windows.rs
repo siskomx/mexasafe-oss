@@ -2080,6 +2080,12 @@ pub fn request_machine_protected_history(
         .map_err(|error| BeforeSubmission(Error::Frame(error)))?;
     let (service, owner) = pin_machine_broker(deadline)?;
     match request.action {
+        Action::Browse { .. } => {
+            let reply = exchange_broker_fixed::<{ protected_history::CONTENT_BYTES }>(
+                &frame, service, Some(&owner), deadline,
+            )?;
+            protected_history::decode_contents(id, &reply).map(|result| result.map(Reply::Contents))
+        }
         Action::List { .. } => {
             let reply = exchange_broker_fixed::<{ protected_history::MAX_REPLY_BYTES }>(
                 &frame,

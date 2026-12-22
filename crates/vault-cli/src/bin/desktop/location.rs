@@ -776,7 +776,7 @@ impl LocationWindow {
                 "The file changed. Reopen version history to choose a retained version."
             }
             OpenState::WorkspaceStorageFull => "There is not enough disk space to open this file.",
-            OpenState::KeyMonitoringNeeded => super::enrollment::ASSOCIATION_NEEDED,
+            OpenState::KeyMonitoringNeeded => super::enrollment::association_needed(),
             OpenState::CheckpointUnavailable => "The protected checkpoint is unavailable.",
             state @ (OpenState::KeyRemoved | OpenState::KeyRemovedWithUnsavedChanges) => {
                 super::enrollment::key_removed_message(state)
@@ -2361,7 +2361,7 @@ fn folder_file_status(state: OpenState) -> &'static str {
         OpenState::SaveUnconfirmed => {
             "Save outcome unconfirmed. Reopen the file to check the vault version."
         }
-        OpenState::KeyMonitoringNeeded => super::enrollment::ASSOCIATION_NEEDED,
+        OpenState::KeyMonitoringNeeded => super::enrollment::association_needed(),
         OpenState::CheckpointUnavailable => {
             "No checkpoint is available for the current version. Choose Open saved version to continue."
         }

@@ -53,7 +53,9 @@ try {
         $null = New-Item -ItemType Directory -Path C:\MexasafeRecovery
 
         $result.Phase = 'configure'
-        $run = Invoke-Setup @('configure', '--recovery-key', 'R:\unlock.key', '--recovery-package', 'C:\MexasafeRecovery\package.mxrec')
+        # SYSTEM configures the vault for the signed-in Sandbox operator.
+        $run = Invoke-Setup @('configure', '--protected-folder', 'C:\Users\WDAGUtilityAccount\Documents\Mexasafe',
+            '--recovery-key', 'R:\unlock.key', '--recovery-package', 'C:\MexasafeRecovery\package.mxrec')
         $result.Configure = $run
         if ($run.Exit) { throw "mexasafe-setup configure exited $($run.Exit)" }
         $result.ConfiguredServiceState = (Get-Service Mexasafe).Status.ToString()
@@ -85,7 +87,9 @@ try {
 
         $result.Phase = 'grant the operator its recovery files'
         $operator = (Get-LocalUser -Name 'WDAGUtilityAccount').SID.Value
-        foreach ($file in 'R:\unlock.key', 'C:\MexasafeRecovery\package.mxrec') {
+        foreach ($file in 'R:\unlock.key', 'C:\MexasafeRecovery\package.mxrec',
+                'R:\Mexasafe-backup-unlock.key', 'C:\MexasafeRecovery\Mexasafe-backup.mxrec',
+                'R:\Mexasafe-backup-check.txt') {
             $text = & icacls.exe $file /grant "*${operator}:R" 2>&1
             if ($LASTEXITCODE) { throw "icacls $file exited $LASTEXITCODE`: $text" }
         }

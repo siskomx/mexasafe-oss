@@ -6,7 +6,7 @@ use vault_core::policy::PrincipalId;
 use vault_protocol::broker::protected_policy::{Edit, EditAction, EditRequest};
 use zeroize::Zeroizing;
 
-use super::{Error, Ledger, LedgerKey, record::{SEALED_RECORD_OVERHEAD, open_payload, seal_payload}};
+use super::{Error, Ledger, LedgerKey, record::{MAX_SEALED_RECORD, SEALED_RECORD_OVERHEAD, open_payload, seal_payload}};
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS protected_policy_edits (
@@ -23,6 +23,16 @@ pub(super) const RESTORED_BASELINE_SCHEMA: &str = "
         body BLOB NOT NULL
     ) STRICT;
 ";
+/// Folders known when a restore replaced the edit history. Created by the
+/// restore itself, so other ledgers do not have it.
+#[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
+const RESTORED_FOLDERS_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS restored_protected_folders (
+        position INTEGER PRIMARY KEY CHECK(position>=0),
+        body BLOB NOT NULL
+    ) STRICT;
+";
+const FOLDER_HEADER: [u8; 8] = *b"MXPRF\0\x01\0";
 const HEADER: [u8; 8] = *b"MXPOL\0\x01\0";
 const PART_BYTES: usize = 1024;
 const MAX_PARTS: usize = 6;
@@ -102,11 +112,82 @@ impl ProtectedPolicyEdit {
     }
 }
 
+/// One protected folder as the vault's own records describe it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KnownFolder {
+    pub collection: [u8; 16],
+    pub key_id: [u8; 16],
+    /// Zero for the first folder: only the setup files name its anchor.
+    pub anchor: [u8; 16],
+    /// Cleared by Stop protecting.
+    pub mounted: bool,
+    /// Empty when no path is recorded.
+    pub path: String,
+}
+
+impl KnownFolder {
+    #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+    fn encode(&self) -> Zeroizing<Vec<u8>> {
+        let mut body = Zeroizing::new(Vec::with_capacity(49 + self.path.len()));
+        body.extend(self.collection);
+        body.extend(self.key_id);
+        body.extend(self.anchor);
+        body.push(u8::from(self.mounted));
+        // A sealed record holds 2 KiB. Restore picks a new place without a path.
+        if self.path.len() <= 1900 {
+            body.extend(self.path.as_bytes());
+        }
+        body
+    }
+
+    fn decode(body: &[u8]) -> Option<Self> {
+        let (collection, rest) = body.split_first_chunk()?;
+        let (key_id, rest) = rest.split_first_chunk()?;
+        let (anchor, rest) = rest.split_first_chunk()?;
+        let (mounted, path) = rest.split_first()?;
+        Some(Self {
+            collection: *collection,
+            key_id: *key_id,
+            anchor: *anchor,
+            mounted: *mounted == 1,
+            path: String::from_utf8(path.to_vec()).ok()?,
+        })
+    }
+}
+
 impl Ledger {
+    /// Every folder this ledger names, for a restore on another PC.
+    pub(super) fn known_folders(&self) -> Result<Vec<KnownFolder>, Error> {
+        let mut folders = read_restored_folders(&self.connection, &self.key)?;
+        for edit in self.protected_policy_edits()? {
+            let (_, request) = EditRequest::decode(&edit.request).map_err(|_| Error::InvalidRecord)?;
+            match request.action {
+                EditAction::Start(Edit::AddFolder { path }) => {
+                    let [collection, key_id, anchor] = edit.new_folder;
+                    folders.push(KnownFolder {
+                        collection, key_id, anchor, mounted: true, path: path.to_owned(),
+                    });
+                }
+                EditAction::Start(Edit::RemoveFolder { path, collection }) => {
+                    match folders.iter_mut().find(|folder| folder.collection == collection) {
+                        Some(folder) => folder.mounted = false,
+                        None => folders.push(KnownFolder {
+                            collection, key_id: [0; 16], anchor: [0; 16],
+                            mounted: false, path: path.to_owned(),
+                        }),
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(folders)
+    }
+
     pub(crate) fn protected_policy_edits(&self) -> Result<Vec<ProtectedPolicyEdit>, Error> {
         read_edits(&self.connection, &self.key)
     }
 
+    #[cfg_attr(not(all(feature = "winfsp-pilot", mexasafe_native_workspace)), allow(dead_code))]
     pub(crate) fn append_protected_policy_edit(&self, edit: &ProtectedPolicyEdit) -> Result<(), Error> {
         edit.validate(&self.key)?;
         let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
@@ -135,6 +216,38 @@ impl Ledger {
         }
         tx.commit().map_err(Error::DurabilityUnknown)
     }
+}
+
+fn read_restored_folders(connection: &Connection, key: &LedgerKey) -> Result<Vec<KnownFolder>, Error> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='restored_protected_folders')",
+        [], |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let mut select = connection.prepare(
+        "SELECT position, substr(body,1,?1) FROM restored_protected_folders ORDER BY position",
+    )?;
+    let mut rows = select.query([MAX_SEALED_RECORD as i64 + 1])?;
+    let mut folders = Vec::new();
+    while let Some(row) = rows.next()? {
+        let position: i64 = row.get(0)?;
+        let body: Vec<u8> = row.get(1)?;
+        if position != folders.len() as i64 {
+            return Err(Error::InvalidRecord);
+        }
+        let body = open_payload(key, FOLDER_HEADER, &folder_binding(key, position), &body)?;
+        folders.push(KnownFolder::decode(&body).ok_or(Error::InvalidRecord)?);
+    }
+    Ok(folders)
+}
+
+fn folder_binding(key: &LedgerKey, position: i64) -> [u8; 24] {
+    let mut bytes = [0; 24];
+    bytes[..16].copy_from_slice(&key.vault.0);
+    bytes[16..].copy_from_slice(&position.to_le_bytes());
+    bytes
 }
 
 fn read_edits(connection: &Connection, key: &LedgerKey) -> Result<Vec<ProtectedPolicyEdit>, Error> {

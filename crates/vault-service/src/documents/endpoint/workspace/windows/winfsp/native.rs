@@ -1151,6 +1151,20 @@ impl Drop for Mount {
     }
 }
 
+/// The drive a mount reports volume details for. The service account cannot
+/// open the mount's parent when that is in a user's profile, and refusing these
+/// queries breaks `GetFileInformationByHandle` and free-space checks in apps.
+fn volume_root(path: &std::path::Path) -> std::io::Result<Vec<u16>> {
+    // `ancestors` always yields at least the path itself.
+    wide_local_path(path.ancestors().last().unwrap_or(path))
+}
+
+#[test]
+fn volume_details_come_from_the_drive_not_the_private_parent() {
+    let root = volume_root(std::path::Path::new(r"C:\Users\Someone\Documents\Work")).unwrap();
+    assert_eq!(root, r"C:\".encode_utf16().chain([0]).collect::<Vec<_>>());
+}
+
 unsafe extern "C" fn callback(
     state: *const c_void,
     request: *const Request,

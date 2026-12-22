@@ -38,8 +38,11 @@ impl Default for QuotaLimits {
     fn default() -> Self {
         Self {
             object_bytes: 64 * 1024 * 1024 * 1024,
-            manifest_bytes: 2 * 1024 * 1024 * 1024,
-            commit_bytes: 64 * 1024 * 1024,
+            // Each save rewrites its directory listing, so large folders need
+            // far more listing space than one copy of the tree. Commits are
+            // never pruned; this allows over six million of them.
+            manifest_bytes: 16 * 1024 * 1024 * 1024,
+            commit_bytes: 1024 * 1024 * 1024,
         }
     }
 }

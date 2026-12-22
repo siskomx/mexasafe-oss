@@ -250,7 +250,7 @@ impl Ledger {
     }
 }
 
-fn write_root(
+pub(super) fn write_root(
     connection: &Connection,
     key: &LedgerKey,
     scope: CollectionIdentity,

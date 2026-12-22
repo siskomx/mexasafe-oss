@@ -98,6 +98,27 @@ jobs:
             throw
           }
           throw 'The release verifier incorrectly accepted an unsigned manifest.'
+  # Protected folders build only with this feature, so the job above skips them.
+  mounted-folders:
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component clippy
+      - name: Install the pinned WinFsp SDK
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'winfsp-2.2.26323.msi'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
+          if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne '36CE01F9EEDBBE6842B7FB4BEDC79D7D4F71983E8ACEB6877B46A07B331C7E19') {
+            throw 'Unexpected WinFsp installer digest.'
+          }
+          $install = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADDLOCAL=ALL' -Wait -PassThru
+          if ($install.ExitCode -notin 0, 3010) { throw "The WinFsp installer exited $($install.ExitCode)." }
+      - run: cargo test --locked -p vault-service -p vault-cli --features vault-service/winfsp-pilot
+      - run: cargo clippy --locked -p vault-service -p vault-cli --all-targets --features vault-service/winfsp-pilot -- -D warnings
   parser-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 8

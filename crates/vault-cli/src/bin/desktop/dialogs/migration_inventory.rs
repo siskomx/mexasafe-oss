@@ -77,7 +77,7 @@ pub(crate) fn show_migration_inventory(
         )
     };
     match action as i32 {
-        -1 => Err("Could not display the folder inventory."),
+        -1 => Err(crate::window::home::tr("Could not display the folder inventory.", "No se pudo mostrar el inventario de la carpeta.")),
         CHOOSE => Ok(InventoryAction::Choose),
         REVIEW if matches!(page, InventoryPage::Scanned { .. }) => Ok(InventoryAction::Review),
         CONTINUE if matches!(page, InventoryPage::Scanned { .. }) => Ok(InventoryAction::Continue),
@@ -92,10 +92,10 @@ pub(crate) fn show_migration_inventory(
 fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
     let (source, summary, body, primary, secondary) = match page {
         InventoryPage::Choose => (
-            "No folder selected",
-            "Scan before import".into(),
-            "Select a folder to check its contents and Windows permissions before copying it.",
-            (CHOOSE, w!("Select source folder")),
+            crate::window::home::tr("No folder selected", "Sin carpeta seleccionada"),
+            crate::window::home::tr("Scan before import", "Analizar antes de importar").into(),
+            crate::window::home::tr("Select a folder to check its contents and Windows permissions before copying it.", "Elige una carpeta para revisar su contenido y permisos de Windows antes de copiarla."),
+            (CHOOSE, localized_wide!("Select source folder", "Elegir carpeta de origen")),
             None,
         ),
         InventoryPage::Scanned {
@@ -105,16 +105,16 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
         } => {
             let count = summary.entries;
             let label = if count == 1 {
-                "1 entry".to_owned()
+                crate::window::home::tr("1 entry", "1 elemento").to_owned()
             } else {
-                format!("{count} entries")
+                format!("{count} {}", crate::window::home::tr("entries", "elementos"))
             };
-            let review = (REVIEW, w!("Review items"));
-            let proceed = (CONTINUE, w!("Continue migration"));
+            let review = (REVIEW, localized_wide!("Review items", "Revisar elementos"));
+            let proceed = (CONTINUE, localized_wide!("Continue migration", "Continuar migración"));
             let body = if permissions_reviewed {
-                "Windows permissions reviewed."
+                crate::window::home::tr("Windows permissions reviewed.", "Permisos de Windows revisados.")
             } else {
-                "Review the selected folder's Windows permissions before import."
+                crate::window::home::tr("Review the selected folder's Windows permissions before import.", "Revisa los permisos de Windows de la carpeta antes de importarla.")
             };
             let (primary, secondary) = if permissions_reviewed {
                 (proceed, review)
@@ -123,7 +123,11 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
             };
             (
                 source,
-                format!("{label} scanned · {} bytes", summary.bytes),
+                if crate::window::home::spanish() {
+                    format!("Análisis · {label} · {} bytes", summary.bytes)
+                } else {
+                    format!("{label} scanned · {} bytes", summary.bytes)
+                },
                 body,
                 primary,
                 Some(secondary),
@@ -131,16 +135,16 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
         }
         InventoryPage::ScanBlocked { source, reason } => (
             source,
-            "Source folder needs attention".into(),
+            crate::window::home::tr("Source folder needs attention", "Revisa la carpeta de origen").into(),
             reason,
-            (RESCAN, w!("Scan again")),
+            (RESCAN, localized_wide!("Scan again", "Analizar de nuevo")),
             None,
         ),
         InventoryPage::ReadinessBlocked { source, reason } => (
             source,
-            "Migration needs attention".into(),
+            crate::window::home::tr("Migration needs attention", "Revisa la migración").into(),
             reason,
-            (RETRY, w!("Try again")),
+            (RETRY, localized_wide!("Try again", "Reintentar")),
             None,
         ),
     };
@@ -157,14 +161,14 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
     let mut controls = vec![
         (
             w!("STATIC"),
-            w!("Protect an existing folder"),
+            localized_wide!("Protect an existing folder", "Proteger una carpeta existente"),
             SS_NOPREFIX,
             HEADING,
             [14, 10, 220, 24],
         ),
         (
             w!("STATIC"),
-            w!("Folder migration"),
+            localized_wide!("Folder migration", "Migración de carpeta"),
             SS_NOPREFIX,
             0,
             [244, 18, 126, 13],
@@ -208,14 +212,14 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
         ),
         (
             w!("STATIC"),
-            w!("Originals remain outside vault protection."),
+            localized_wide!("Originals remain outside vault protection.", "La bóveda no protege los originales."),
             SS_NOPREFIX,
             0,
             [14, 134 + bottom_offset, 356, 13],
         ),
         (
             w!("BUTTON"),
-            w!("Close"),
+            localized_wide!("Close", "Cerrar"),
             WS_TABSTOP,
             IDCANCEL,
             [14, 157 + bottom_offset, 63, 19],
@@ -232,14 +236,14 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
         controls.extend([
             (
                 w!("STATIC"),
-                w!("Recovery package · Check before import"),
+                localized_wide!("Recovery package · Check before import", "Revisar kit antes de importar"),
                 SS_NOPREFIX,
                 0,
                 [14, 115, 175, 13],
             ),
             (
                 w!("STATIC"),
-                w!("Vault space · Check before import"),
+                localized_wide!("Vault space · Check before import", "Revisar espacio antes de importar"),
                 SS_NOPREFIX,
                 0,
                 [196, 115, 174, 13],
@@ -249,7 +253,7 @@ fn build_inventory(window: HWND, page: InventoryPage<'_>) -> bool {
     if !matches!(page, InventoryPage::Choose) {
         controls.push((
             w!("BUTTON"),
-            w!("Choose another folder"),
+            localized_wide!("Choose another folder", "Elegir otra carpeta"),
             WS_TABSTOP,
             CHOOSE,
             [269, 43, 101, 19],
@@ -281,7 +285,7 @@ unsafe extern "system" fn dialog_proc(
         match message {
             WM_INITDIALOG => {
                 let page = *(lparam as *const InventoryPage<'_>);
-                SetWindowTextW(window, w!("Mexasafe · Folder migration"));
+                SetWindowTextW(window, localized_wide!("Mexasafe · Folder migration", "Mexasafe · Migración de carpeta"));
                 if !build_inventory(window, page) {
                     EndDialog(window, -1);
                     return 1;

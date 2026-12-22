@@ -500,8 +500,13 @@ impl Manager {
             return Err(Refusal::Denied);
         }
         let expires = authority.now().saturating_add(super::super::APPROVAL_MS);
+        let (root, resolved) =
+            self.catalog
+                .recovery_scope(&authority, execution.principal, vault, lost);
+        // An inspection reports on the credential the caller named.
+        let lost = if start.is_some() { resolved } else { lost };
         let (attempt, cancellation) = authority
-            .begin_recovery(expires, execution, vault, lost)
+            .begin_descendant_recovery(expires, execution, vault, root, lost)
             .map_err(|error| match error {
                 coordinator::Error::Denied(_) => Refusal::Denied,
                 _ => Refusal::Unavailable,
@@ -519,7 +524,7 @@ impl Manager {
             .name("mexasafe-key-recovery".into())
             .spawn(move || {
                 let Some(material) = material else {
-                    let status = InteractiveSession::observe(execution.windows_session)
+                    let status = InteractiveSession::observe_operator(&caller)
                         .ok()
                         .and_then(|interactive| {
                             let status = catalog

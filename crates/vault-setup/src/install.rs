@@ -293,6 +293,57 @@ impl Undo {
     }
 }
 
+/// Remove everything an unfinished setup or restore put in place, except the
+/// vault data and the service account. The caller has established that this
+/// installation never held a user's data.
+pub(crate) fn remove_unfinished() -> Result<()> {
+    let program_files = win::program_files()?;
+    assert_protected(&program_files)?;
+    let destination = format!("{program_files}\\Mexasafe");
+    let _lock = win::Maintenance::acquire()?;
+    win::stop_service(SERVICE, Duration::from_secs(60))?;
+    Undo {
+        placed: None,
+        registry: true,
+        service: true,
+        runtime: true,
+        winfsp_task: true,
+        explorer: Some(destination.clone()),
+        start_menu: true,
+    }
+    .run();
+    unregister_backup_task()?;
+    if Path::new(&destination).exists() {
+        crate::uninstall::remove_program_files(&program_files)?;
+    }
+    // Only administrators can create folders here, so these are setup's own.
+    for entry in std::fs::read_dir(&program_files).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name().to_str().is_some_and(is_stage) {
+            win::remove_tree(&entry.path().to_string_lossy())?;
+        }
+    }
+    Ok(())
+}
+
+/// A temporary folder that an interrupted setup or restore left behind.
+fn is_stage(name: &str) -> bool {
+    ["Mexasafe.install.", "Mexasafe.task.", "Mexasafe.restore."]
+        .iter()
+        .filter_map(|prefix| name.strip_prefix(prefix))
+        .any(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+#[test]
+fn only_setups_own_temporary_folders_are_removed() {
+    let id = "958d22d69d3a47c38244466685f73baa";
+    assert!(is_stage(&format!("Mexasafe.install.{id}")));
+    assert!(is_stage(&format!("Mexasafe.restore.{id}")));
+    for other in ["Mexasafe", "Mexasafe.install.", "Mexasafe.install.mine", id] {
+        assert!(!is_stage(other), "{other}");
+    }
+}
+
 pub fn install(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
     if payload.is_empty() {
         return Err("This mexasafe-setup build carries no release payload.".into());
@@ -387,8 +438,11 @@ pub fn install(options: &Options, payload: &[(&str, &[u8])]) -> Result<()> {
     })();
     let cleanup = std::fs::remove_dir_all(&stage);
     result?;
-    cleanup
-        .map_err(|e| format!("Mexasafe was installed, but the stage could not be removed: {e}"))?;
+    if cleanup.is_err() {
+        // An antivirus scan can hold a staged file. The installation is complete.
+        win::delete_at_reboot(Path::new(&stage))
+            .unwrap_or_else(|error| eprintln!("warning: {error}"));
+    }
     Ok(())
 }
 
@@ -481,7 +535,7 @@ fn publish(input: &PublishInput, undo: &mut Undo) -> Result<()> {
 /// Register-AuditEventSource.ps1: both sources in the Application log.
 pub fn register_event_sources() -> Result<()> {
     const LOGS: &str = "SYSTEM\\CurrentControlSet\\Services\\EventLog";
-    let root = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set.".to_owned())?;
+    let root = win::system_windows_directory()?;
     let messages = format!("{root}\\Microsoft.NET\\Framework64\\v4.0.30319\\EventLogMessages.dll");
     let logs = win::open_key(LOGS, false)?
         .ok_or("The event log registry is missing.")?
@@ -657,18 +711,22 @@ pub fn register_backup_task(owner_sid: &str, installed: &str, vault: &str) -> Re
     );
     let mut bytes = vec![0xff, 0xfe];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
-    // write_new_file creates exclusively, so a clash fails instead of reusing a file.
-    let file =
-        std::env::temp_dir().join(format!("mexasafe-backup-task-{}.xml", std::process::id()));
-    let file = file
-        .to_str()
-        .ok_or("The temporary folder path is not valid Unicode.")?;
-    win::write_new_file(file, &bytes, None)?;
-    let created = win::system_tool(
-        "schtasks.exe",
-        &["/Create", "/TN", &format!("\\{BACKUP_TASK}"), "/XML", file],
+    // Only administrators may change the file before schtasks reads it. In the
+    // user's own temporary folder, any of their programs could.
+    let stage = format!(
+        "{}\\Mexasafe.task.{}",
+        win::program_files()?,
+        win::new_guid()?
     );
-    let _ = std::fs::remove_file(file);
+    win::create_directory(&stage, PRIVATE_DACL)?;
+    let file = format!("{stage}\\task.xml");
+    let created = win::write_new_file(&file, &bytes, None).and_then(|()| {
+        win::system_tool(
+            "schtasks.exe",
+            &["/Create", "/TN", &format!("\\{BACKUP_TASK}"), "/XML", &file],
+        )
+    });
+    let _ = std::fs::remove_dir_all(&stage);
     if created? != 0 {
         return Err("Could not register the daily backup task.".into());
     }
@@ -700,7 +758,7 @@ pub fn register_winfsp_task(driver: &str, stage: &str) -> Result<()> {
     if task_exists(WINFSP_TASK)? {
         return Err("A WinFsp driver task already exists.".into());
     }
-    let root = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set.".to_owned())?;
+    let root = win::system_windows_directory()?;
     let xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
 <RegistrationInfo><SecurityDescriptor>{TASK_DACL}</SecurityDescriptor></RegistrationInfo>\r\n\

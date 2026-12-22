@@ -6,7 +6,7 @@ use std::{
 
 use vault_core::storage::{
     envelope::{self, CollectionKey},
-    manifest::{self, ManifestId, Name, Target},
+    manifest::{self, LastWriteTime, ManifestId, Name, Target},
     object::VersionId,
     sqlite::{self, Store, VersionWrite},
 };
@@ -47,6 +47,11 @@ pub trait FolderSource {
 
     fn open_file(&self, file: FileSource<'_>) -> Result<Self::Reader, Self::Error>;
     fn rescan(&self, current: &dyn Fn() -> bool) -> Result<Inventory, Self::Error>;
+
+    /// When the user last changed an opened file, if the source records it.
+    fn last_write_time(&self, _: &Self::Reader) -> Option<LastWriteTime> {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -210,7 +215,8 @@ impl<S: FolderSource> SubtreeWrite<'_, '_, S> {
                             length: *length,
                         })
                         .map_err(StageError::Source)?;
-                    let target = stage_verified_object(
+                    let modified = self.source.last_write_time(&reader);
+                    let mut target = stage_verified_object(
                         self.write,
                         self.key,
                         resource,
@@ -219,9 +225,15 @@ impl<S: FolderSource> SubtreeWrite<'_, '_, S> {
                         *sha256,
                         self.current,
                     )?;
-                    let Target::File { version, .. } = target else {
+                    let Target::File {
+                        version,
+                        ref mut last_write_time,
+                        ..
+                    } = target
+                    else {
                         return Err(StageError::InvalidBinding);
                     };
+                    *last_write_time = modified;
                     self.staged_files.push(StagedSubtreeFile {
                         resource,
                         version,
@@ -793,6 +805,164 @@ mod tests {
         assert_eq!(bytes, b"note");
     }
 
+    struct RecheckOnly<'a>(&'a SyntheticSource);
+    impl FolderSource for RecheckOnly<'_> {
+        type Error = ();
+        type Reader = &'static [u8];
+
+        fn open_file(&self, _: FileSource<'_>) -> Result<Self::Reader, Self::Error> {
+            Err(())
+        }
+
+        fn rescan(&self, current: &dyn Fn() -> bool) -> Result<Inventory, Self::Error> {
+            self.0.rescan(current)
+        }
+    }
+
+    #[test]
+    #[ignore = "child process for the encrypted staging interruption test"]
+    fn stop_after_encrypted_file_commit() {
+        if std::env::var_os("MEXASAFE_STAGE_CHILD").is_some() {
+            interrupted_stage(io::stdin().lock(), &std::env::current_dir().unwrap(), false, || {
+                // Exit without running Rust destructors or closing the store.
+                std::process::exit(85)
+            });
+        }
+    }
+
+    // A disposable guest only. The operator controls Windows restart outside
+    // the process. This fixture cannot restart the machine or touch a vault.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires two boots of a disposable Windows Sandbox"]
+    fn sandbox_stage_across_restart() {
+        assert!(std::path::Path::new(r"C:\Users\WDAGUtilityAccount").is_dir());
+        let phase = std::env::var("MEXASAFE_SANDBOX_STAGE").unwrap();
+        let dir = PathBuf::from(r"C:\MexasafeStageRestart");
+        let material = dir.join("synthetic.bin");
+        match phase.as_str() {
+            "prepare" => {
+                fs::create_dir(&dir).unwrap();
+                let (collection, recipient) = stage_identities();
+                let offline = PackageKey::generate().unwrap();
+                let sealed = offline.create(recipient).unwrap();
+                let package = offline.unlock(recipient, &sealed).unwrap();
+                let key = CollectionKey::generate(collection).unwrap();
+                let envelope = package.recipient_key().wrap_collection(&key).unwrap();
+                let mut output = fs::File::create_new(&material).unwrap();
+                output.write_all(offline.material_for_offline_custody()).unwrap();
+                output.write_all(&sealed).unwrap();
+                output.write_all(&envelope).unwrap();
+                output.sync_all().unwrap();
+                drop(output);
+                interrupted_stage(fs::File::open(material).unwrap(), &dir, false, || {
+                    let mut marker = fs::File::create_new(dir.join("committed")).unwrap();
+                    writeln!(marker, "{}", std::process::id()).unwrap();
+                    marker.sync_all().unwrap();
+                    std::thread::sleep(std::time::Duration::from_secs(120));
+                    panic!("restart window expired");
+                });
+            }
+            "resume" => {
+                assert!(dir.join("committed").is_file());
+                interrupted_stage(fs::File::open(material).unwrap(), &dir, true, || {});
+            }
+            _ => panic!("expected prepare or resume in a disposable guest"),
+        }
+    }
+
+    fn stage_identities() -> (CollectionIdentity, RecipientIdentity) {
+        let collection = CollectionIdentity {
+            vault: VaultId([4; 16]),
+            collection: [5; 16],
+            key_id: [6; 16],
+        };
+        let recipient = RecipientIdentity {
+            vault: collection.vault,
+            kind: RecipientKind::Recovery,
+            principal: PrincipalId([7; 16]),
+            record_id: [8; 16],
+            key_id: [9; 16],
+        };
+        (collection, recipient)
+    }
+
+    fn interrupted_stage(
+        mut input: impl Read,
+        dir: &std::path::Path,
+        resume: bool,
+        verified: impl Fn(),
+    ) {
+        use vault_core::storage::envelope::{ENVELOPE_BYTES, recovery::PACKAGE_BYTES};
+        let (collection, recipient) = stage_identities();
+        let mut unlock = zeroize::Zeroizing::new([0u8; 32]);
+        let mut sealed = [0; PACKAGE_BYTES];
+        let mut envelope = [0; ENVELOPE_BYTES];
+        input.read_exact(&mut unlock[..]).unwrap();
+        input.read_exact(&mut sealed).unwrap();
+        input.read_exact(&mut envelope).unwrap();
+        let package = PackageKey::from_offline_material(unlock)
+            .unlock(recipient, &sealed)
+            .unwrap();
+        let key = package
+            .recipient_key()
+            .unwrap_collection(collection, &envelope)
+            .unwrap();
+        let inventory = inventory(b"safe", 3);
+        let source = SyntheticSource {
+            bytes: b"safe",
+            changed_after_staging: false,
+            file_access_after_staging: 3,
+        };
+        let preflight = Preflight {
+            recovery: CollectionRecoveryRecord { recipient, envelope },
+            package: &package,
+            available_space: &|_| Ok(u64::MAX),
+            reserve_bytes: 4096,
+        };
+        let approved = inventory.fingerprint();
+        let path = dir.join("abrupt.db");
+        let plan = StagingPlan {
+            approved,
+            resources: &BTreeMap::new(),
+            file_verified: &verified,
+            checkpoint: Some(approved),
+        };
+        if !resume {
+            let mut store = Store::create(&path, collection).unwrap();
+            stage_mapped_folder(
+                &mut store, &key, &inventory, &source, &preflight, || true, plan,
+            )
+            .unwrap();
+            panic!("no encrypted file was committed");
+        }
+
+        let mut store = Store::open(&path, collection).unwrap();
+        assert!(store.head(&key).unwrap().is_none());
+        let before = store.quota_usage().unwrap().objects.used;
+        assert!(before > 0);
+        let expected = key.folder_stage_id(approved, id(1).volume, id(1).file).unwrap();
+        assert!(matches!(
+            store.read_directory(&key, expected),
+            Err(sqlite::Error::MissingDependency)
+        ));
+        let root = stage_mapped_folder(
+            &mut store, &key, &inventory, &RecheckOnly(&source), &preflight, || true, plan,
+        )
+        .unwrap();
+        assert_eq!(root, expected);
+        assert_eq!(store.quota_usage().unwrap().objects.used, before);
+        let entries = store.read_directory(&key, root).unwrap();
+        let Target::Directory(folder) = entries[0].target else {
+            panic!("missing staged folder")
+        };
+        let files = store.read_directory(&key, folder).unwrap();
+        let mut bytes = Vec::new();
+        store.read_object(&key, &files[0].target, &mut bytes).unwrap();
+        assert_eq!(bytes, source.bytes);
+        assert!(store.head(&key).unwrap().is_none());
+    }
+
     #[test]
     fn staged_folder_verifies_content_and_rescan_before_returning_an_unpublished_root() {
         let path = std::env::temp_dir().join(format!(
@@ -823,9 +993,8 @@ mod tests {
             key_id: [9; 16],
         };
         let offline = PackageKey::generate().unwrap();
-        let package = offline
-            .unlock(recipient, &offline.create(recipient).unwrap())
-            .unwrap();
+        let sealed = offline.create(recipient).unwrap();
+        let package = offline.unlock(recipient, &sealed).unwrap();
         let preflight = Preflight {
             recovery: CollectionRecoveryRecord {
                 recipient,
@@ -1028,20 +1197,6 @@ mod tests {
         assert!(store.head(&key).unwrap().is_none());
         drop(store);
 
-        struct RecheckOnly<'a>(&'a SyntheticSource);
-        impl FolderSource for RecheckOnly<'_> {
-            type Error = ();
-            type Reader = &'static [u8];
-
-            fn open_file(&self, _: FileSource<'_>) -> Result<Self::Reader, Self::Error> {
-                Err(())
-            }
-
-            fn rescan(&self, current: &dyn Fn() -> bool) -> Result<Inventory, Self::Error> {
-                self.0.rescan(current)
-            }
-        }
-
         let mut store = Store::open(&checkpoint_path, collection).unwrap();
         let usage = store.quota_usage().unwrap();
         let resumed = stage_mapped_folder(
@@ -1107,6 +1262,70 @@ mod tests {
             usage.objects.used
         );
         assert!(store.head(&key).unwrap().is_none());
+
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "documents::migration::stage::tests::stop_after_encrypted_file_commit",
+            ])
+            .env("MEXASAFE_STAGE_CHILD", "1")
+            .current_dir(&scratch.0)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(offline.material_for_offline_custody())
+            .unwrap();
+        pipe.write_all(&sealed).unwrap();
+        pipe.write_all(&preflight.recovery.envelope).unwrap();
+        drop(pipe);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let exit = loop {
+            if let Some(exit) = child.try_wait().unwrap() {
+                break exit;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("staging child exceeded the 30-second limit");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert_eq!(exit.code(), Some(85));
+        let mut reopened = Store::open(&scratch.0.join("abrupt.db"), collection).unwrap();
+        assert!(reopened.head(&key).unwrap().is_none());
+        let before = reopened.quota_usage().unwrap();
+        let recovered = stage_mapped_folder(
+            &mut reopened,
+            &key,
+            &inventory,
+            &RecheckOnly(&source),
+            &preflight,
+            || true,
+            plan(),
+        )
+        .unwrap();
+        assert_eq!(recovered, root_id);
+        assert_eq!(
+            reopened.quota_usage().unwrap().objects.used,
+            before.objects.used
+        );
+        let entries = reopened.read_directory(&key, recovered).unwrap();
+        let Target::Directory(folder) = entries[0].target else {
+            panic!("missing folder")
+        };
+        let files = reopened.read_directory(&key, folder).unwrap();
+        let mut recovered_bytes = Vec::new();
+        reopened
+            .read_object(&key, &files[0].target, &mut recovered_bytes)
+            .unwrap();
+        assert_eq!(recovered_bytes, b"safe");
+        assert!(reopened.head(&key).unwrap().is_none());
     }
 
     #[test]

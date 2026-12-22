@@ -213,7 +213,11 @@ mod tests {
     use std::{cell::Cell, io::Cursor};
 
     use sha2::{Digest, Sha256};
-    use vault_core::storage::{envelope::CollectionIdentity, manifest::Name, sqlite::Store};
+    use vault_core::storage::{
+        envelope::CollectionIdentity,
+        manifest::{LastWriteTime, Name},
+        sqlite::Store,
+    };
     use vault_protocol::VaultId;
 
     use crate::documents::migration::{self, FileSource};
@@ -232,6 +236,10 @@ mod tests {
                 .find(|(name, _, _)| *name == file.name.as_str())
                 .map(|(_, bytes, _)| Cursor::new(*bytes))
                 .ok_or(())
+        }
+
+        fn last_write_time(&self, _: &Self::Reader) -> Option<LastWriteTime> {
+            LastWriteTime::from_ticks(133_800_000_000_000_007)
         }
 
         fn rescan(&self, current: &dyn Fn() -> bool) -> Result<Inventory, Self::Error> {
@@ -358,5 +366,41 @@ mod tests {
             )
             .unwrap();
         assert_eq!(folder.head().unwrap(), published);
+
+        // Returned files get their dates back, and the handover is recognized
+        // later even when the user has changed them.
+        #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
+        {
+            use crate::{
+                documents::protected_folder::stop::{EncryptedStopStage, bind_stop_destination},
+                ipc::windows::service_user_sid,
+            };
+            use std::os::windows::fs::MetadataExt;
+
+            let owner = service_user_sid().unwrap();
+            let user = "S-1-5-21-31-32-33-2001";
+            let base = path.0.with_extension("return");
+            std::fs::create_dir(&base).unwrap();
+            let returned = base.join("Returned");
+            let tree = folder.review_stop_tree().unwrap();
+            let mut stage = EncryptedStopStage::create(base.join("stage"), owner).unwrap();
+            stage.stage_tree(&folder, tree, || Ok(())).unwrap();
+            let destination = bind_stop_destination(&returned).unwrap();
+            stage.publish(&destination, &returned).unwrap();
+            stage.make_plaintext(&folder, tree, || Ok(())).unwrap();
+            let file = returned.join("a.txt");
+            assert_eq!(std::fs::read(&file).unwrap(), b"first");
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().last_write_time(),
+                133_800_000_000_000_007
+            );
+            assert!(!stage.owner_granted(user).unwrap());
+            stage.grant_owner(&folder, tree, user, || Ok(())).unwrap();
+            std::fs::write(&file, b"edited").unwrap();
+            assert!(stage.make_plaintext(&folder, tree, || Ok(())).is_err());
+            assert!(stage.owner_granted(user).unwrap());
+            drop((stage, destination));
+            std::fs::remove_dir_all(base).unwrap();
+        }
     }
 }

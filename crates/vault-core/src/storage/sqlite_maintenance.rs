@@ -19,6 +19,7 @@ use super::{
     manifest::{ManifestId, Target},
     sqlite::{Error, HistoryReview, load_directory, load_object, read_record},
     sqlite_edit_checkpoints as edit_checkpoints,
+    sqlite_prune as prune,
     sqlite_quota::{self as quota, QuotaKind},
     sqlite_retention as retention,
 };
@@ -185,6 +186,7 @@ fn stage_retirement(
     {
         return Err(Error::RetentionRequired);
     }
+    prune::forget_kept(connection)?;
     collect_checkpoint(
         connection,
         key,
@@ -262,6 +264,9 @@ fn collect_checkpoint(
     connection.execute_batch(REACHABILITY)?;
     if collect_roots(connection, key, first_retained, active)? != Some(expected) {
         return Err(Error::Conflict);
+    }
+    for head in prune::kept(connection, key, first_retained)? {
+        enqueue(connection, head.root)?;
     }
     collect_reachable(connection, key, active)?;
     edit_checkpoints::visit(connection, key, |file| {

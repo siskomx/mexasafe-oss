@@ -82,7 +82,7 @@ pub fn ensure_winfsp() -> Result<String> {
         return install::winfsp_driver_service()
             .map_err(|e| format!("{e} Install WinFsp 2.x from https://winfsp.dev first."));
     };
-    let root = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set.".to_owned())?;
+    let root = win::system_windows_directory()?;
     let directory = format!("{root}\\Temp\\Mexasafe-WinFsp-{}", win::new_guid()?);
     win::create_directory(&directory, install::PRIVATE_DACL)?;
     let installed = install_winfsp(&directory, msi);

@@ -59,7 +59,7 @@ impl Tracker {
         let ticket = match action {
             Action::Status(ticket) => ticket,
             Action::Restore { .. } => id,
-            Action::List { .. } => return Err(Refusal::Denied),
+            Action::Browse { .. } | Action::List { .. } => return Err(Refusal::Denied),
         };
         let existing = self
             .pending

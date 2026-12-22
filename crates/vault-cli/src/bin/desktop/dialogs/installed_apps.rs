@@ -1,3 +1,4 @@
+use crate::window::home::tr;
 use std::{collections::BTreeMap, path::Path, ptr::null_mut};
 
 use vault_protocol::broker::import::valid_source_path;
@@ -32,7 +33,7 @@ pub(super) fn choose(window: HWND) -> Result<Option<String>, &'static str> {
     let apps = registered_apps();
     if apps.is_empty() {
         return Err(
-            "No available Windows-registered desktop apps found. Browse for an .exe or .msi.",
+            tr("No available Windows-registered desktop apps found. Browse for an .exe or .msi.", "No hay aplicaciones de escritorio disponibles registradas en Windows. Busca un archivo .exe o .msi."),
         );
     }
     let mut labels = Vec::with_capacity(apps.len());
@@ -69,7 +70,7 @@ pub(super) fn choose(window: HWND) -> Result<Option<String>, &'static str> {
         .and_then(|index| usize::try_from(index).ok())
         .and_then(|index| apps.get(index))
         .map(|(_, path)| Some(path.clone()))
-        .ok_or("Could not display the installed apps.")
+        .ok_or(tr("Could not display the installed apps.", "No se pudieron mostrar las aplicaciones instaladas."))
 }
 
 unsafe extern "system" fn dialog_proc(
@@ -82,13 +83,13 @@ unsafe extern "system" fn dialog_proc(
     unsafe {
         if message == WM_INITDIALOG {
             let labels = &*(lparam as *const Vec<Vec<u16>>);
-            SetWindowTextW(window, w!("Mexasafe · Choose an installed app"));
+            SetWindowTextW(window, localized_wide!("Mexasafe · Choose an installed app", "Mexasafe · Elegir una aplicación instalada"));
             if !build_controls(
                 window,
                 &[
                     (
                         w!("STATIC"),
-                        w!("Find by executable name"),
+                        localized_wide!("Find by executable name", "Buscar por nombre del archivo ejecutable"),
                         SS_NOPREFIX,
                         0,
                         [12, 12, 304, 14],
@@ -109,14 +110,14 @@ unsafe extern "system" fn dialog_proc(
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Continue"),
+                        localized_wide!("Continue", "Continuar"),
                         WS_TABSTOP | WS_DISABLED | BS_DEFPUSHBUTTON as u32,
                         IDOK,
                         [162, 187, 74, 18],
                     ),
                     (
                         w!("BUTTON"),
-                        w!("Cancel"),
+                        localized_wide!("Cancel", "Cancelar"),
                         WS_TABSTOP,
                         IDCANCEL,
                         [242, 187, 74, 18],

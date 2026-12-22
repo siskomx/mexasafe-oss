@@ -80,6 +80,8 @@ pub(crate) fn record_sql_fixture_stage(session: vault_protocol::SessionId, stage
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) use audit_events::publish_workspace_activity;
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+pub(crate) use audit_events::publish_protected_storage;
+#[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) use audit_events::publish_workspace_delivery_diagnostics;
 pub(crate) use audit_events::{
     publish_audit_notice, publish_workspace_helper_started, publish_workspace_launch_failure,
