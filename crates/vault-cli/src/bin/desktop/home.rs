@@ -123,7 +123,7 @@ thread_local! {
     static FOLDER_STATE: Cell<Option<(Option<vault_protocol::broker::protected_session::State>, bool)>> = const { Cell::new(None) };
     static CAPACITY_ALERT: Cell<Option<Instant>> = const { Cell::new(None) };
     static ALERTED: Cell<bool> = const { Cell::new(false) };
-    static FOUND_ALERT: Cell<Option<[u8; 16]>> = const { Cell::new(None) };
+    static FOUND_ALERT: RefCell<Option<String>> = const { RefCell::new(None) };
     static UNSAVED_ALERT: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -1005,22 +1005,28 @@ pub(super) fn tick(window: HWND) {
             }
         }
     }
+    // The path can load after the state, so remember only a path that was checked.
     let open = match dashboard_session_state(window) {
         Some(vault_protocol::broker::protected_session::State::Unlocked { collection }) => {
-            Some(collection)
+            folder_path(collection)
         }
         _ => None,
     };
-    if FOUND_ALERT.replace(open) != open
-        && let Some(path) = open.and_then(folder_path)
-        && let Some(found) = vault_protocol::broker::protected_session::found_while_locked(&path)
-            .find(|found| std::fs::symlink_metadata(found).is_ok())
-    {
+    let found: Vec<_> = match &open {
+        Some(path) if FOUND_ALERT.with_borrow(|last| *last != open) => {
+            vault_protocol::broker::protected_session::found_while_locked(path)
+                .filter(|found| std::fs::symlink_metadata(found).is_ok())
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    FOUND_ALERT.set(open);
+    if !found.is_empty() {
         let warning = tr(
             "Files found at your folder's location were moved beside it. They are NOT protected. Check them, then move or delete them:",
             "Los archivos hallados en la ubicación de tu carpeta se movieron a un lado. NO están protegidos. Revísalos y muévelos o bórralos:",
         );
-        let warning = format!("{warning} {found}");
+        let warning = format!("{warning} ({}) {}", found.len(), found.join("; "));
         status(window, &warning);
         tray(window, NIM_MODIFY, Some(&warning));
     }
@@ -1163,7 +1169,8 @@ fn tray(window: HWND, command: u32, message: Option<&str>) -> bool {
     }
     if let Some(text) = message {
         icon.uFlags |= NIF_INFO;
-        for (slot, ch) in icon.szInfo.iter_mut().zip(text.encode_utf16()) {
+        // Longer text is cut; the last unit stays zero.
+        for (slot, ch) in icon.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
             *slot = ch;
         }
         for (slot, ch) in icon.szInfoTitle.iter_mut().zip("Mexasafe".encode_utf16()) {
