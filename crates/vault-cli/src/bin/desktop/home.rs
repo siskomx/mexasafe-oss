@@ -123,6 +123,7 @@ thread_local! {
     static FOLDER_STATE: Cell<Option<(Option<vault_protocol::broker::protected_session::State>, bool)>> = const { Cell::new(None) };
     static CAPACITY_ALERT: Cell<Option<Instant>> = const { Cell::new(None) };
     static ALERTED: Cell<bool> = const { Cell::new(false) };
+    static FOUND_ALERT: Cell<Option<[u8; 16]>> = const { Cell::new(None) };
     static UNSAVED_ALERT: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -1003,6 +1004,25 @@ pub(super) fn tick(window: HWND) {
                 start_lock(window);
             }
         }
+    }
+    let open = match dashboard_session_state(window) {
+        Some(vault_protocol::broker::protected_session::State::Unlocked { collection }) => {
+            Some(collection)
+        }
+        _ => None,
+    };
+    if FOUND_ALERT.replace(open) != open
+        && let Some(path) = open.and_then(folder_path)
+        && let Some(found) = vault_protocol::broker::protected_session::found_while_locked(&path)
+            .find(|found| std::fs::symlink_metadata(found).is_ok())
+    {
+        let warning = tr(
+            "Files found at your folder's location were moved beside it. They are NOT protected. Check them, then move or delete them:",
+            "Los archivos hallados en la ubicación de tu carpeta se movieron a un lado. NO están protegidos. Revísalos y muévelos o bórralos:",
+        );
+        let warning = format!("{warning} {found}");
+        status(window, &warning);
+        tray(window, NIM_MODIFY, Some(&warning));
     }
     let unsaved = DASHBOARD_SESSION.with_borrow(|session| session.unsaved);
     if !UNSAVED_ALERT.replace(unsaved) && unsaved {

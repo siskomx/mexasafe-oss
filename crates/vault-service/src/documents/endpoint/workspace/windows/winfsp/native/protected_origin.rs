@@ -140,7 +140,7 @@ impl ProtectedOrigin {
             .map_err(|_| STATUS_ACCESS_DENIED)
     }
 
-    fn admit_program(&mut self, request: &Request, arrival: u64) -> bool {
+    pub(super) fn admit_program(&mut self, request: &Request, arrival: u64) -> bool {
         request.origin(arrival).is_ok_and(|origin| {
             self.programs.allows_windows_process(
                 origin.pid,

@@ -147,7 +147,7 @@ pub(crate) fn owner(options: &Options) -> Result<win::Account> {
 /// the next run can tell an interrupted one from a vault in use. Only
 /// administrators can write it.
 const UNFINISHED_KEY: &str = "SOFTWARE\\MexasafeSetup";
-const UNFINISHED_DACL: &str = "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
+pub(crate) const UNFINISHED_DACL: &str = "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
 
 /// Call before the service can hold anything that exists nowhere else.
 pub(crate) fn finished() -> Result<()> {

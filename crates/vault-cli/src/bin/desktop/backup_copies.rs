@@ -478,6 +478,12 @@ fn make_backup(vault: VaultId) -> Result<[u8; 16], &'static str> {
             Ok(Ok(State::Committed(VersionId(run)))) => return Ok(run),
             Ok(Ok(State::Pending(next))) => next,
             Err(BrokerOpenError::Unconfirmed(_)) => ticket.unwrap_or(id),
+            Ok(Err(vault_protocol::broker::Refusal::Unavailable)) => {
+                return Err(tr(
+                    "Mexasafe cannot back up right now. Lock your folders, wait a few minutes, and try again.",
+                    "Mexasafe no puede respaldar en este momento. Bloquea tus carpetas, espera unos minutos y vuelve a intentarlo.",
+                ));
+            }
             _ => {
                 return Err(tr(
                     "The backup did not complete.",

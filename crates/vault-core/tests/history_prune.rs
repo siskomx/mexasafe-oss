@@ -210,6 +210,26 @@ fn an_approved_keep_all_rule_stops_automatic_cleanup() {
     assert!(store.head_at(key, 1).is_ok());
 }
 
+/// Vaults from before schema 9 have commits without a time.
+#[test]
+fn untimed_history_goes_once_a_newer_root_is_old() {
+    let mut fixture = Fixture::new("untimed");
+    for number in 0..6 {
+        let report = fixture.file(0xa1, &format!("report {number}"));
+        fixture.publish(&report, &[]);
+    }
+    let raw = Connection::open(&fixture.path.0).unwrap();
+    raw.execute("UPDATE commits SET sealed_time=NULL WHERE sequence<=4", [])
+        .unwrap();
+    drop(raw);
+    // Every timed root is recent, so an untimed one might be too.
+    assert_eq!(fixture.prune(0, 1, EVERYTHING).objects, 0);
+    assert_eq!(fixture.versions().len(), 6);
+    // The timed roots are old, so every older root is.
+    assert!(fixture.prune(u64::MAX, 1, EVERYTHING).objects > 0);
+    assert!(fixture.versions().len() < 6);
+}
+
 #[test]
 fn old_history_goes_but_each_file_keeps_its_newest_versions() {
     let mut fixture = Fixture::new("versions");

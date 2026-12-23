@@ -3,7 +3,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -15,7 +14,6 @@ use vault_protocol::{
         FolderOpen, MigratedFolderOpen, OpenReceipt, OpenState, Refusal, protected_session::State,
     },
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 use crate::{
     auth::ledger::windows_key,
@@ -474,22 +472,32 @@ impl Broker {
                         );
                         RevokeReason::WorkspaceUnavailable
                     })?;
-                if convert
-                    && let Err(error) = protect_windows_folder(
+                if convert {
+                    match protect_windows_folder(
                         &authority,
                         &unlock.launch,
                         || interactive.require_current().is_ok(),
                         &mut folder,
                         &path,
-                    )
-                {
-                    super::super::audit_events::publish_workspace_lifecycle_failure(
-                        execution.profile,
-                        session,
-                        &format!("protected-folder-conversion {}", failure_kind(&error)),
-                        raw_status(&error),
-                    );
-                    return Err(RevokeReason::WorkspaceUnavailable);
+                    ) {
+                        // What was moved can include originals that an
+                        // interrupted conversion left unprotected.
+                        Ok(true) => super::super::audit_events::publish_protected_storage(
+                            session,
+                            "moved-aside",
+                            "found-while-locked",
+                        ),
+                        Ok(false) => {}
+                        Err(error) => {
+                            super::super::audit_events::publish_workspace_lifecycle_failure(
+                                execution.profile,
+                                session,
+                                &format!("protected-folder-conversion {}", failure_kind(&error)),
+                                raw_status(&error),
+                            );
+                            return Err(RevokeReason::WorkspaceUnavailable);
+                        }
+                    }
                 }
                 Ok(PreparedWorker::ProtectedFolder(Box::new(Approved {
                     folder,
@@ -542,15 +550,10 @@ impl Approved {
 fn source_exists(launch: &LaunchIdentity, path: &Path) -> io::Result<bool> {
     launch
         .with_operator(|| match std::fs::symlink_metadata(path) {
-            Ok(metadata)
-                if metadata.is_dir()
-                    && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 =>
-            {
-                Ok(true)
-            }
+            // Conversion refuses a file or link, or moves it aside.
+            Ok(_) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
-            Ok(_) => Err(io::ErrorKind::InvalidInput.into()),
         })
         .map_err(|_| io::ErrorKind::PermissionDenied)?
 }

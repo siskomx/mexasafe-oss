@@ -7280,9 +7280,8 @@ fn show_dashboard_policy(window: HWND, vault: VaultId, rows: Vec<protected_polic
     home::offer_setup(window);
 }
 
-fn open_protected_folder(window: HWND, collection: [u8; 16]) {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let path = DASHBOARD_POLICY.with_borrow(|policy| {
+fn folder_path(collection: [u8; 16]) -> Option<String> {
+    DASHBOARD_POLICY.with_borrow(|policy| {
         policy.iter().find_map(|row| match row {
             protected_policy::Row::Folder {
                 collection: current,
@@ -7290,8 +7289,14 @@ fn open_protected_folder(window: HWND, collection: [u8; 16]) {
             } if *current == collection => Some(path.clone()),
             _ => None,
         })
-    });
-    let Some(path) = path else { return };
+    })
+}
+
+fn open_protected_folder(window: HWND, collection: [u8; 16]) {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let Some(path) = folder_path(collection) else {
+        return;
+    };
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: The terminated path outlives the call; File Explorer opens the folder.
     let result = unsafe {

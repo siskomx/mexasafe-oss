@@ -133,6 +133,15 @@ pub fn decode_unlock_reply(
     super::decode_migrated_folder_open_reply(id, frame).map(Some)
 }
 
+/// Names for what an unlock finds in the way of a protected folder. The service
+/// renames it to the first free one, and the desktop tells the owner about it.
+pub fn found_while_locked(path: &str) -> impl Iterator<Item = String> + '_ {
+    (1..100).map(move |number| match number {
+        1 => format!("{path} (found while locked)"),
+        _ => format!("{path} (found while locked {number})"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

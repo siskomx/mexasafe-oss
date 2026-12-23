@@ -723,6 +723,10 @@ pub fn run(options: &Options) -> Result<()> {
     if aaguid.len() != 32 || !aaguid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("--key-aaguid must be the key model's 32-digit AAGUID.".into());
     }
+    // Nothing here has a vault yet, so its recovery files would open nothing.
+    if crate::setup::is_unfinished() {
+        return Err("The earlier setup or restore did not finish. Run setup or restore again: it removes what is left and starts over.".into());
+    }
     check_locations(options)?;
     // Setup only removes recovery files that it created itself.
     let (backup_key, backup_package, check) = backup_files(options)?;

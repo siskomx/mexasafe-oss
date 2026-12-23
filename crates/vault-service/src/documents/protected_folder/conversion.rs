@@ -106,6 +106,7 @@ impl ProtectedStore<'_> {
     }
 }
 
+/// True when something else at the path had to be moved aside.
 #[cfg(all(windows, feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) fn protect_windows_folder(
     authority: &crate::coordinator::Coordinator,
@@ -113,7 +114,7 @@ pub(crate) fn protect_windows_folder(
     interactive: impl Fn() -> bool,
     folder: &mut crate::documents::folder::SessionFolder,
     path: &std::path::Path,
-) -> Result<(), ConversionError<crate::ipc::windows::ImportSourceError>> {
+) -> Result<bool, ConversionError<crate::ipc::windows::ImportSourceError>> {
     use crate::{ipc::windows::ImportSourceError, windows_security::mark_for_deletion};
 
     let path = path.to_str().ok_or(ConversionError::Original(
@@ -130,7 +131,15 @@ pub(crate) fn protect_windows_folder(
     let source = launch
         .migration_source(path)
         .map_err(ConversionError::Original)?;
-    store.protect_in_place(
+    // Once the vault holds the folder, whatever else is at its path came while
+    // it was locked, or was changed after an interrupted removal. Neither may
+    // keep the owner out.
+    let held = !store
+        .entries("")
+        .map_err(ConversionError::Store)?
+        .is_empty();
+    let retiring = std::cell::Cell::new(false);
+    let result = store.protect_in_place(
         &source,
         &current,
         |write, commit| {
@@ -140,6 +149,7 @@ pub(crate) fn protect_windows_folder(
                 .map_err(DocumentError::Storage)
         },
         |inventory| {
+            retiring.set(true);
             launch.retire_protected_originals(path, inventory, &current, |handle| {
                 authority
                     .deliver_folder_metadata(execution, target, || mark_for_deletion(handle))
@@ -147,7 +157,18 @@ pub(crate) fn protect_windows_folder(
                     .map_err(ImportSourceError::Io)
             })
         },
-    )
+    );
+    match result {
+        Err(error @ (ConversionError::Original(_) | ConversionError::Mismatch))
+            if held && !retiring.get() && current() =>
+        {
+            launch
+                .set_folder_aside(path)
+                .map(|()| true)
+                .map_err(|_| error)
+        }
+        result => result.map(|()| false),
+    }
 }
 
 fn allocate_resources(

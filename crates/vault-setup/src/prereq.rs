@@ -49,26 +49,63 @@ fn the_test_signer_is_trusted_only_under_its_own_pin() {
     assert_eq!(pinned(Some(CERT), Some(digest)), Ok(Some(CERT)));
 }
 
+/// Every test signer that setup trusted on this PC, so that uninstall and a
+/// signer change can end that trust. Only administrators can write it.
+const SIGNERS_KEY: &str = "SOFTWARE\\MexasafeTestSigners";
+
 /// Trust the pinned test signer on this PC so Windows accepts this release.
-pub fn trust_test_signer(pin: Option<[u8; 32]>) -> Result<()> {
+/// True when it was not trusted before.
+pub fn trust_test_signer(pin: Option<[u8; 32]>) -> Result<bool> {
     let Some(der) = pinned(payload::TEST_SIGNER, pin)? else {
-        return Ok(());
+        return Ok(false);
     };
     if !win::is_elevated() {
         return Err("Run mexasafe-setup from an elevated (administrator) prompt.".into());
     }
-    if win::add_machine_root(der)? {
+    // Record it first: a trusted signer without a record would stay.
+    let name = crate::manifest::hex(&<[u8; 32]>::from(Sha256::digest(der)));
+    drop(win::create_key(
+        SIGNERS_KEY,
+        Some(crate::setup::UNFINISHED_DACL),
+    )?);
+    let (key, _) = win::create_key(&format!("{SIGNERS_KEY}\\{name}"), None)?;
+    key.set_binary("Certificate", der)?;
+    key.flush();
+    let added = win::add_machine_root(der)?;
+    if added {
         println!("This PC now trusts the Mexasafe test signer.");
     }
-    Ok(())
+    Ok(added)
 }
 
-/// Stop trusting this build's test signer after Mexasafe is uninstalled.
-pub fn remove_test_signer() -> Result<()> {
-    if let Some(der) = payload::TEST_SIGNER
-        && win::remove_machine_root(der)?
-    {
-        println!("This PC no longer trusts the Mexasafe test signer.");
+/// Stop trusting the test signers of this and earlier releases, except this
+/// build's own while it stays installed.
+pub fn forget_test_signers(keep_own: bool) -> Result<()> {
+    let own = payload::TEST_SIGNER;
+    let mut signers: Vec<Vec<u8>> = Vec::new();
+    if let Some(key) = win::open_key(SIGNERS_KEY, false)? {
+        for name in key.subkeys()? {
+            let path = format!("{SIGNERS_KEY}\\{name}");
+            if let Some(signer) = win::open_key(&path, false)?
+                && let Some((_, der)) = signer.get("Certificate")?
+            {
+                signers.push(der);
+            }
+        }
+    }
+    signers.extend(own.map(<[u8]>::to_vec));
+    for der in signers {
+        if keep_own && own == Some(&der[..]) {
+            continue;
+        }
+        if win::remove_machine_root(&der)? {
+            println!("This PC no longer trusts a Mexasafe test signer.");
+        }
+        let name = crate::manifest::hex(&<[u8; 32]>::from(Sha256::digest(&der)));
+        win::delete_tree(&format!("{SIGNERS_KEY}\\{name}"))?;
+    }
+    if !keep_own {
+        win::delete_tree(SIGNERS_KEY)?;
     }
     Ok(())
 }

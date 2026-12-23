@@ -133,6 +133,8 @@ pub struct PrunePlan {
     next: Step,
     /// The oldest root seen so far that counts as recent.
     oldest_recent: Option<u64>,
+    /// Whether the last root read with a time was within the recent period.
+    recent: bool,
     cache: HashMap<[u8; 32], Arc<Vec<Entry>>>,
     /// Newest root that reaches each manifest or object, and its size. The
     /// walk runs from the newest root to the oldest, so the first visit decides.
@@ -187,6 +189,7 @@ impl PrunePlan {
             latest,
             next: Step::Root(latest, None),
             oldest_recent: None,
+            recent: true,
             cache: HashMap::new(),
             manifests: HashMap::new(),
             objects: HashMap::new(),
@@ -217,10 +220,12 @@ impl PrunePlan {
                         head.root,
                         &mut Place::root(),
                     )?;
-                    // A root without a recorded time might be recent.
-                    if commit_time(connection, key, head)?
-                        .is_none_or(|time| time.get() >= self.rule.keep_since)
-                    {
+                    // Vaults from before times were recorded have roots without
+                    // one. Such a root is no newer than the next newer root.
+                    if let Some(time) = commit_time(connection, key, head)? {
+                        self.recent = time.get() >= self.rule.keep_since;
+                    }
+                    if self.recent {
                         self.oldest_recent = Some(head.sequence);
                     }
                     self.next = if head.sequence == self.first {

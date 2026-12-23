@@ -65,6 +65,9 @@ use super::{
 };
 
 const MAX_OPEN_HANDLES: usize = 256;
+/// Any program of the owner may list names, so those handles get their own
+/// share and cannot use up the ones that approved programs need.
+const MAX_NAMES_HANDLES: usize = 64;
 const LOOKUP: u32 = 0;
 const OPEN: u32 = 1;
 const INSPECT: u32 = 2;
@@ -170,11 +173,7 @@ impl MountedFileRestore {
             .state
             .lock()
             .map_err(|_| DocumentError::InvalidLocation)?;
-        if !self.review.whole_folder()
-            || mount.stop_hold
-            || !mount.handles.is_empty()
-            || !mount.nodes.is_empty()
-        {
+        if !self.review.whole_folder() || mount.stop_hold || !mount.only_names_open() {
             return Err(vault_core::storage::sqlite::Error::CollectionBusy.into());
         }
         let (_, mut store) = mount.folder.mounted_store();
@@ -182,7 +181,11 @@ impl MountedFileRestore {
             return Err(DocumentError::InvalidLocation);
         }
         let prepared = store.prepare_folder_recovery(&self.review, current)?;
-        publish(prepared)
+        let head = publish(prepared)?;
+        // Handles that list names still show the replaced folders.
+        mount.handles.clear();
+        mount.nodes.clear();
+        Ok(head)
     }
 
     pub(crate) fn apply(
@@ -722,6 +725,18 @@ struct MountedFolder {
 }
 
 impl MountedFolder {
+    /// Whether nothing is open but folders whose names a program lists. Any
+    /// program can hold those, so they must not block recovery.
+    fn only_names_open(&self) -> bool {
+        self.handles
+            .values()
+            .all(|handle| handle.origin == OpenAccess::NamesOnly)
+            && self
+                .nodes
+                .values()
+                .all(|node| node.directory() && !node.modified && !node.delete_pending)
+    }
+
     fn require_stop_idle(&self) -> Result<(), DocumentError> {
         if self.stop_hold
             || self
@@ -773,7 +788,7 @@ impl MountedFolder {
                 || entry
                     .as_ref()
                     .is_some_and(|entry| matches!(entry.target, Target::Directory(_)));
-            let origin = self
+            let mut origin = self
                 .origin
                 .open(&authority, target, request, arrival, directory)?;
             if request.operation == LOOKUP {
@@ -788,6 +803,16 @@ impl MountedFolder {
             }
             if self.handles.len() >= MAX_OPEN_HANDLES {
                 return Err(STATUS_TOO_MANY_OPENED_FILES);
+            }
+            let names = |handle: &&Handle| handle.origin == OpenAccess::NamesOnly;
+            if origin == OpenAccess::NamesOnly
+                && self.handles.values().filter(names).count() >= MAX_NAMES_HANDLES
+            {
+                // An approved program lists names too, and still can.
+                if !self.origin.admit_program(request, arrival) {
+                    return Err(STATUS_TOO_MANY_OPENED_FILES);
+                }
+                origin = OpenAccess::Program { delete: false };
             }
             let disposition = request.options >> 24;
             let options = request.options & 0x00ff_ffff;
@@ -1469,6 +1494,25 @@ mod tests {
         protect_windows_folder(&authority, &operator, || true, &mut folder, &mount_path)
             .expect("verify the sealed copy and retire the plaintext tree");
         assert!(!mount_path.exists());
+        // While locked, anything planted at the path is moved aside, unread.
+        for planted in ["file", "folder"] {
+            if planted == "file" {
+                fs::write(&mount_path, planted).unwrap();
+            } else {
+                fs::create_dir(&mount_path).unwrap();
+                fs::write(mount_path.join("planted.txt"), planted).unwrap();
+            }
+            let moved =
+                protect_windows_folder(&authority, &operator, || true, &mut folder, &mount_path)
+                    .expect("move what is in the way aside");
+            assert!(moved);
+            assert!(!mount_path.exists());
+        }
+        assert!(scratch.0.join("folder (found while locked)").is_file());
+        assert_eq!(
+            fs::read(scratch.0.join(r"folder (found while locked 2)\planted.txt")).unwrap(),
+            b"folder"
+        );
         let initial = {
             let (_, store) = folder.mounted_store();
             store.store.head(store.key).unwrap().unwrap()

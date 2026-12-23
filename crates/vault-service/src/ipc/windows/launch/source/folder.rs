@@ -115,6 +115,27 @@ impl LaunchIdentity {
         Ok(())
     }
 
+    /// Rename what is at `path`, as the operator and without reading it. A
+    /// link is renamed, not followed.
+    #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+    pub(crate) fn set_folder_aside(&self, path: &str) -> Result<(), Error> {
+        if !valid_source_path(path) {
+            return Err(Error::UnsupportedSource);
+        }
+        self.as_operator(|| {
+            for aside in vault_protocol::broker::protected_session::found_while_locked(path) {
+                match std::fs::symlink_metadata(&aside) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        return std::fs::rename(path, aside).map_err(Error::Io);
+                    }
+                    Err(error) => return Err(Error::Io(error)),
+                    Ok(_) => {}
+                }
+            }
+            Err(Error::Io(io::ErrorKind::AlreadyExists.into()))
+        })
+    }
+
     pub(crate) fn review_folder_inventory(
         &self,
         path: &str,

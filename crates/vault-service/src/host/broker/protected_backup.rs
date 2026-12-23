@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -20,9 +20,19 @@ struct Receipt {
     ticket: RequestId,
 }
 
+/// A backup needs no approval and blocks unlocking while it runs, so any
+/// program of the owner could keep the vault locked by repeating it. Leave at
+/// least four times as long for everything else.
+fn cooling(took: Duration, ended: Duration) -> bool {
+    ended < Duration::from_secs(60).max(took * 4)
+}
+
 #[derive(Default)]
 pub(super) struct Tracker {
-    running: Option<(Receipt, JoinHandle<State>)>,
+    running: Option<(Receipt, Instant, JoinHandle<State>)>,
+    /// How long the last backup of each vault took, and when it ended.
+    // ponytail: per vault, so many vaults could still take turns.
+    ended: BTreeMap<VaultId, (Duration, Instant)>,
     recent: VecDeque<(Receipt, State)>,
 }
 
@@ -50,7 +60,7 @@ impl Tracker {
         if self
             .running
             .as_ref()
-            .is_some_and(|(receipt, _)| matches(receipt))
+            .is_some_and(|(receipt, ..)| matches(receipt))
         {
             return Ok(State::Pending(ticket));
         }
@@ -64,7 +74,11 @@ impl Tracker {
         {
             return Err(Refusal::Denied);
         }
-        if self.running() || !approval_idle {
+        let cooling = self
+            .ended
+            .get(&request.vault)
+            .is_some_and(|(took, end)| cooling(*took, end.elapsed()));
+        if self.running() || cooling || !approval_idle {
             return Err(Refusal::Unavailable);
         }
         let pause = runtime
@@ -96,6 +110,7 @@ impl Tracker {
                 vault: request.vault,
                 ticket,
             },
+            Instant::now(),
             task,
         ));
         Ok(State::Pending(ticket))
@@ -105,13 +120,15 @@ impl Tracker {
         if self
             .running
             .as_ref()
-            .is_none_or(|(_, task)| !task.is_finished())
+            .is_none_or(|(.., task)| !task.is_finished())
         {
             return;
         }
-        let Some((receipt, task)) = self.running.take() else {
+        let Some((receipt, started, task)) = self.running.take() else {
             return;
         };
+        self.ended
+            .insert(receipt.vault, (started.elapsed(), Instant::now()));
         if self.recent.len() == 8 {
             self.recent.pop_front();
         }
@@ -120,7 +137,7 @@ impl Tracker {
     }
 
     pub(super) fn shutdown(self, deadline: Instant) -> io::Result<()> {
-        if let Some((_, task)) = self.running {
+        if let Some((.., task)) = self.running {
             while !task.is_finished() {
                 if Instant::now() >= deadline {
                     return Err(io::ErrorKind::TimedOut.into());
@@ -131,4 +148,13 @@ impl Tracker {
         }
         Ok(())
     }
+}
+
+#[test]
+fn repeated_backups_leave_time_to_unlock() {
+    let seconds = Duration::from_secs;
+    assert!(cooling(seconds(1), seconds(59)));
+    assert!(!cooling(seconds(1), seconds(60)));
+    assert!(cooling(seconds(600), seconds(2399)));
+    assert!(!cooling(seconds(600), seconds(2400)));
 }

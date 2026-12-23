@@ -122,7 +122,8 @@ pub(super) fn publish_folder_idle_lock(session: vault_protocol::SessionId, minut
     );
 }
 
-/// Saves that wait for room, and history deleted to make it (ADR 0822).
+/// Saves that wait for room, history deleted to make it (ADR 0822), and files
+/// found at a locked folder's path (ADR 0804).
 #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
 pub(crate) fn publish_protected_storage(
     session: vault_protocol::SessionId,

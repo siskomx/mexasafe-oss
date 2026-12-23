@@ -14,7 +14,7 @@ use vault_protocol::{
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED},
-    System::Pipes::DisconnectNamedPipe,
+    System::Pipes::{DisconnectNamedPipe, GetNamedPipeClientProcessId},
 };
 use zeroize::Zeroizing;
 
@@ -23,6 +23,12 @@ use crate::ipc::windows::{LaunchIdentity, service_user_sid};
 use super::{Descriptor, Error, PIPE_CLIENT_ACCESS, Pipe};
 
 const CLIENT_WINDOW: Duration = Duration::from_secs(2);
+/// The window while every connection is taken, so that clients which hold them
+/// without a message make room for one that has something to say.
+const CROWDED_WINDOW: Duration = Duration::from_millis(100);
+const CONNECTIONS: u32 = 8;
+/// One process cannot take every connection.
+const PROCESS_CONNECTIONS: usize = 4;
 
 pub(crate) enum ReplyFrame {
     Standard([u8; broker::RESPONSE_BYTES]),
@@ -76,21 +82,21 @@ impl ReplyFrame {
 
 enum State {
     Listening,
-    Receiving {
-        deadline: Instant,
-    },
-    Writing {
-        deadline: Instant,
-        reply: ReplyFrame,
-    },
-    Sent {
-        deadline: Instant,
-    },
+    Receiving,
+    Writing { reply: ReplyFrame },
+    Sent,
+}
+
+struct Connection {
+    pipe: Pipe,
+    state: State,
+    /// When the client connected, then when its message arrived.
+    since: Instant,
+    process: u32,
 }
 
 pub struct Endpoint {
-    pipe: Pipe,
-    state: State,
+    connections: Vec<Connection>,
 }
 
 impl Endpoint {
@@ -101,15 +107,23 @@ impl Endpoint {
             "O:{owner}D:P(A;;GA;;;{owner})(A;;{PIPE_CLIENT_ACCESS:#010x};;;IU)S:(ML;;NW;;;ME)"
         ))
         .map_err(Error::Io)?;
-        let pipe = Pipe::create(
-            broker::PIPE_NAME,
-            &descriptor,
-            broker::MAX_REQUEST_BYTES as u32,
-        )?;
-        Ok(Self {
-            pipe,
-            state: State::Listening,
-        })
+        let connections = (0..CONNECTIONS)
+            .map(|index| {
+                Ok(Connection {
+                    pipe: Pipe::create_instance(
+                        broker::PIPE_NAME,
+                        &descriptor,
+                        broker::MAX_REQUEST_BYTES as u32,
+                        CONNECTIONS,
+                        index == 0,
+                    )?,
+                    state: State::Listening,
+                    since: Instant::now(),
+                    process: 0,
+                })
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Self { connections })
     }
 
     /// Process at most one message. Resolve the user via protected service
@@ -136,40 +150,89 @@ impl Endpoint {
         resolve: impl FnOnce(&str) -> Option<PrincipalId>,
         register: impl FnOnce(Command<'_>, LaunchIdentity) -> ReplyFrame,
     ) -> Result<(), Error> {
-        if let Err(error) = self.poll_client(profile, resolve, register) {
-            match error {
-                Error::OversizedFrame | Error::EmptyFrame | Error::PartialResponse => {
-                    self.disconnect()?
+        let crowded = self
+            .connections
+            .iter()
+            .all(|connection| !matches!(connection.state, State::Listening));
+        let window = if crowded {
+            CROWDED_WINDOW
+        } else {
+            CLIENT_WINDOW
+        };
+        let mut handler = Some((resolve, register));
+        for index in 0..self.connections.len() {
+            if let Err(error) = self.connections[index].poll(window, profile, &mut handler) {
+                match error {
+                    Error::OversizedFrame | Error::EmptyFrame | Error::PartialResponse => {
+                        self.connections[index].disconnect()?
+                    }
+                    Error::Io(ref error) if peer_gone(error) => {
+                        self.connections[index].disconnect()?
+                    }
+                    _ => return Err(error),
                 }
-                Error::Io(ref error) if peer_gone(error) => self.disconnect()?,
-                _ => return Err(error),
             }
+            // A process with too many connections loses its oldest one.
+            let process = self.connections[index].process;
+            let same = || {
+                (0..self.connections.len())
+                    .filter(|&other| process != 0 && self.connections[other].process == process)
+            };
+            if same().count() > PROCESS_CONNECTIONS
+                && let Some(oldest) = same().min_by_key(|&other| self.connections[other].since)
+            {
+                self.connections[oldest].disconnect()?;
+            }
+        }
+        // Whoever was just served waits behind the others next time.
+        if handler.is_none() {
+            self.connections.rotate_left(1);
         }
         Ok(())
     }
+}
 
-    fn poll_client(
+impl Connection {
+    /// Advance one step. `handler` is taken by the one message of this round.
+    fn poll<R, F>(
         &mut self,
+        window: Duration,
         profile: ProfileId,
-        resolve: impl FnOnce(&str) -> Option<PrincipalId>,
-        register: impl FnOnce(Command<'_>, LaunchIdentity) -> ReplyFrame,
-    ) -> Result<(), Error> {
+        handler: &mut Option<(R, F)>,
+    ) -> Result<(), Error>
+    where
+        R: FnOnce(&str) -> Option<PrincipalId>,
+        F: FnOnce(Command<'_>, LaunchIdentity) -> ReplyFrame,
+    {
         let now = Instant::now();
+        let expired = now.duration_since(self.since) >= window;
         match self.state {
             State::Listening => {
                 if self.pipe.try_connect()? {
-                    self.state = State::Receiving {
-                        deadline: now + CLIENT_WINDOW,
+                    let mut process = 0;
+                    // SAFETY: the connected pipe is live and the output is a local.
+                    unsafe {
+                        GetNamedPipeClientProcessId(self.pipe.handle.as_raw_handle(), &mut process)
                     };
+                    self.process = process;
+                    self.since = now;
+                    self.state = State::Receiving;
                 }
             }
-            State::Receiving { deadline } if now < deadline => {
+            // A message that is already here is read even after the window.
+            State::Receiving => {
+                if handler.is_none() {
+                    return Ok(());
+                }
                 let mut request = Zeroizing::new([0; broker::MAX_REQUEST_BYTES]);
                 let Some(length) = self.pipe.try_read(&mut request[..])? else {
-                    return Ok(());
+                    return if expired { self.disconnect() } else { Ok(()) };
                 };
                 let Ok(command) = broker::decode_command(&request[..length]) else {
                     return self.disconnect();
+                };
+                let Some((resolve, register)) = handler.take() else {
+                    return Ok(());
                 };
                 let reply = match LaunchIdentity::capture_received(
                     self.pipe.handle.as_handle(),
@@ -179,28 +242,24 @@ impl Endpoint {
                     Ok(launch) => register(command, launch),
                     Err(_) => denied(command),
                 };
-                self.state = State::Writing {
-                    deadline: now + CLIENT_WINDOW,
-                    reply,
-                };
+                // Handling can take a while, so the window starts after it.
+                self.since = Instant::now();
+                self.state = State::Writing { reply };
             }
-            State::Writing {
-                deadline,
-                ref reply,
-            } if now < deadline => {
+            _ if expired => self.disconnect()?,
+            State::Writing { ref reply } => {
                 if self.pipe.try_write(reply.bytes())? {
                     // DisconnectNamedPipe would discard an unread reply. Let
                     // the client close, with a deadline for abandoned replies.
-                    self.state = State::Sent { deadline };
+                    self.state = State::Sent;
                 }
             }
-            State::Sent { deadline } if now < deadline => {
+            State::Sent => {
                 let mut discarded = Zeroizing::new([0; broker::MAX_REQUEST_BYTES]);
                 if self.pipe.try_read(&mut discarded[..])?.is_some() {
                     self.disconnect()?;
                 }
             }
-            _ => self.disconnect()?,
         }
         Ok(())
     }
@@ -214,6 +273,7 @@ impl Endpoint {
             }
         }
         self.pipe.connected = false;
+        self.process = 0;
         self.state = State::Listening;
         Ok(())
     }
@@ -604,6 +664,16 @@ mod tests {
                     thread::sleep(Duration::from_millis(2));
                 }
             });
+            // Clients that connect and say nothing do not keep others out.
+            let _silent: Vec<_> = (0..PROCESS_CONNECTIONS)
+                .map(|_| {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    std::fs::OpenOptions::new()
+                        .access_mode(PIPE_CLIENT_ACCESS)
+                        .open(broker::PIPE_NAME)
+                        .unwrap()
+                })
+                .collect();
             for (index, mode) in [broker::Mode::Edit, broker::Mode::View]
                 .into_iter()
                 .enumerate()

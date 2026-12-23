@@ -547,7 +547,11 @@ fn guide(handoff: bool) -> Result<(), String> {
     }
     // A configuration error can leave a provisioned, stopped installation.
     // Resume through configure only for this owner's phase-one policy.
-    if !restore && let Ok((key, policy, _)) = crate::configure::installed_policy() {
+    // Setup itself starts over after an interrupted setup or restore.
+    if !restore
+        && !crate::setup::is_unfinished()
+        && let Ok((key, policy, _)) = crate::configure::installed_policy()
+    {
         let generation = key
             .get("SetupGeneration")?
             .map(|(_, value)| value)

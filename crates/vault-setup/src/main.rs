@@ -182,13 +182,29 @@ fn run(args: &[String]) -> Result<(), String> {
     let manifest_hash = embedded_manifest().map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
     // A test build trusts its own signer first, so Windows accepts this
     // release's signatures, but only under the operator's pin (ADR 0819).
-    if matches!(
+    let trusted = matches!(
         command.as_str(),
         "install" | "setup" | "restore" | "repair" | "update"
-    ) {
-        prereq::trust_test_signer(hex_option(&map, "signer-sha256")?)?;
+    ) && prereq::trust_test_signer(hex_option(&map, "signer-sha256")?)?;
+    let outcome = execute(command, &map, manifest_hash);
+    // Without an installation, no later uninstall would end that trust.
+    if outcome.is_err()
+        && (trusted || command == "uninstall")
+        && !win::service_exists(install::SERVICE).unwrap_or(true)
+        && let Err(error) = prereq::forget_test_signers(false)
+    {
+        eprintln!("warning: {error}");
     }
-    match command.as_str() {
+    outcome
+}
+
+#[cfg(windows)]
+fn execute(
+    command: &str,
+    map: &std::collections::HashMap<String, String>,
+    manifest_hash: Option<[u8; 32]>,
+) -> Result<(), String> {
+    match command {
         "info" => {
             let bytes = embedded_manifest().ok_or("This build carries no release payload.")?;
             let parsed = manifest::parse(bytes)?;
@@ -224,7 +240,7 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let account = required("service-account")?;
             let policy_path = required("policy")?;
-            let policy_sha256 = hex_option(&map, "policy-sha256")?
+            let policy_sha256 = hex_option(map, "policy-sha256")?
                 .ok_or_else(|| format!("--policy-sha256 is required.\n\n{USAGE}"))?;
             let expected_version = map.get("expected-version").cloned();
             if expected_version
@@ -247,7 +263,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     account,
                     password,
                     record: install::read_policy(&policy_path, policy_sha256)?,
-                    signer_sha256: hex_option(&map, "signer-sha256")?,
+                    signer_sha256: hex_option(map, "signer-sha256")?,
                     expected_version,
                 },
                 payload::PAYLOAD,
@@ -258,7 +274,7 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "setup" => {
-            let configure = configure_options(&map)?;
+            let configure = configure_options(map)?;
             let expected_version = map.get("expected-version").cloned();
             if expected_version
                 .as_ref()
@@ -272,7 +288,7 @@ fn run(args: &[String]) -> Result<(), String> {
             setup::run(
                 &setup::Options {
                     owner: map.get("owner").cloned(),
-                    signer_sha256: hex_option(&map, "signer-sha256")?,
+                    signer_sha256: hex_option(map, "signer-sha256")?,
                     expected_version,
                 },
                 payload::PAYLOAD,
@@ -298,7 +314,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 protected_folder: map.get("protected-folder").cloned(),
                 setup: setup::Options {
                     owner: map.get("owner").cloned(),
-                    signer_sha256: hex_option(&map, "signer-sha256")?,
+                    signer_sha256: hex_option(map, "signer-sha256")?,
                     expected_version: match map.get("expected-version") {
                         Some(v) if !manifest::is_version(v) => {
                             return Err("--expected-version must look like 1.2.3.".into());
@@ -310,13 +326,13 @@ fn run(args: &[String]) -> Result<(), String> {
             payload::PAYLOAD,
         ),
         "configure" => configure::run(
-            &configure_options(&map)?
+            &configure_options(map)?
                 .ok_or("--recovery-key and --recovery-package are required.")?,
         ),
         "repair" => {
             repair::repair(
                 &repair::Options {
-                    signer_sha256: hex_option(&map, "signer-sha256")?,
+                    signer_sha256: hex_option(map, "signer-sha256")?,
                 },
                 payload::PAYLOAD,
             )?;
@@ -326,21 +342,25 @@ fn run(args: &[String]) -> Result<(), String> {
         "update" => {
             let outcome = update::update(
                 &update::Options {
-                    signer_sha256: hex_option(&map, "signer-sha256")?,
-                    installed_signer_sha256: hex_option(&map, "installed-signer-sha256")?,
+                    signer_sha256: hex_option(map, "signer-sha256")?,
+                    installed_signer_sha256: hex_option(map, "installed-signer-sha256")?,
                     cancel: map.contains_key("cancel"),
                 },
                 payload::PAYLOAD,
             )?;
             match outcome {
-                update::Outcome::Installed { version, restarted } => println!(
-                    "Mexasafe {version} is installed.{}",
-                    if restarted {
-                        " The service was restarted."
-                    } else {
-                        " Start the Mexasafe service when you are ready."
-                    }
-                ),
+                update::Outcome::Installed { version, restarted } => {
+                    println!(
+                        "Mexasafe {version} is installed.{}",
+                        if restarted {
+                            " The service was restarted."
+                        } else {
+                            " Start the Mexasafe service when you are ready."
+                        }
+                    );
+                    // The release that needed an earlier signer is gone.
+                    prereq::forget_test_signers(true)?;
+                }
                 update::Outcome::AlreadyInstalled(version) => {
                     println!(
                         "Mexasafe {version} was already installed; its registrations were checked."
@@ -353,14 +373,14 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "uninstall" => {
-            let approved = hex_option(&map, "manifest-sha256")?
+            let approved = hex_option(map, "manifest-sha256")?
                 .or(manifest_hash)
                 .ok_or("Supply --manifest-sha256 for the installed release.")?;
             let cleanup = uninstall::uninstall(approved)?;
             println!(
                 "Mexasafe was uninstalled. Vault data, the broker policy and the service account were kept."
             );
-            prereq::remove_test_signer()?;
+            prereq::forget_test_signers(false)?;
             if cleanup == uninstall::Cleanup::AtRestart {
                 println!(
                     "Some files were still in use. Windows removes them when you restart the computer."
