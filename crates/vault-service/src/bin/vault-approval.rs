@@ -280,7 +280,7 @@ fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_
                 review.push_str(&format!("{path}\nSigner SHA-256  {signer}\n\n"));
             }
             let conversion = if convert {
-                "Mexasafe will encrypt and verify each file, then remove the plaintext originals.\n\n"
+                "First unlock: Mexasafe will encrypt and verify each file, then remove the readable originals. Afterward the files are here only while the folder is unlocked.\n\n"
             } else {
                 ""
             };
@@ -2374,7 +2374,7 @@ mod tests {
             "C:\\Windows\\explorer.exe\nSigner SHA-256  {signer}"
         )));
         assert!(programs.contains(r"C:\Documents\Accounting"));
-        assert!(programs.contains("then remove the plaintext originals"));
+        assert!(programs.contains("then remove the readable originals"));
     }
 
     #[test]

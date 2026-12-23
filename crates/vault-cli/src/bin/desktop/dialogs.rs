@@ -815,6 +815,41 @@ pub(super) fn select_offline(window: HWND) -> Result<Option<OfflineFiles>, &'sta
     let package_drive =
         drive_with(super::recovery::PACKAGE_FILE).or_else(|| drive_with("Mexasafe.mxrec"));
     let unlock_drive = drive_with(super::recovery::UNLOCK_KEY_FILE);
+    if let (Some(package), Some(unlock)) = (&package_drive, &unlock_drive) {
+        let package = package.join(super::recovery::PACKAGE_FILE);
+        let unlock = unlock.join(super::recovery::UNLOCK_KEY_FILE);
+        if package.is_file() && unlock.is_file() {
+            const USE_FOUND: i32 = 1360;
+            const CHOOSE_FILES: i32 = 1361;
+            match task_dialog(
+                window,
+                localized_wide!(
+                    "Mexasafe · Recovery files",
+                    "Mexasafe · Archivos de recuperación"
+                ),
+                localized_wide!(
+                    "Found your recovery files",
+                    "Se encontraron tus archivos de recuperación"
+                ),
+                &format!("{}\n{}", package.display(), unlock.display()),
+                &[
+                    task_button(
+                        USE_FOUND,
+                        localized_wide!("Use these files", "Usar estos archivos"),
+                    ),
+                    task_button(
+                        CHOOSE_FILES,
+                        localized_wide!("Choose other files", "Elegir otros archivos"),
+                    ),
+                ],
+                false,
+            )? {
+                USE_FOUND => return Ok(Some(OfflineFiles { package, unlock })),
+                CHOOSE_FILES => {}
+                _ => return Ok(None),
+            }
+        }
+    }
     let Some(package) = pick_paths(
         window,
         PCWSTR(localized_wide!(

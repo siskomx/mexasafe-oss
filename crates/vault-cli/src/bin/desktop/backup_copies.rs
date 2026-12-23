@@ -177,6 +177,13 @@ pub(super) fn due(vault: VaultId) -> bool {
         .any(|(kind, _, folder)| folder.is_some_and(|path| !copy_current(vault, kind, path, &run)))
 }
 
+/// Whether a backup was ever copied to a folder of the user's own.
+pub(super) fn has_copy(vault: VaultId) -> bool {
+    ["cloud", "drive"]
+        .iter()
+        .any(|kind| recorded(vault, kind).is_some())
+}
+
 pub(super) fn health(vault: VaultId) -> String {
     let targets = load(vault);
     let run = recorded(vault, "local").unwrap_or_default();

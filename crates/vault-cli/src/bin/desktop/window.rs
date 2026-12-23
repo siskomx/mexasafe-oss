@@ -492,14 +492,19 @@ enum Completed {
     RestorePreview(RestorePreview),
     BackupCurrent,
     BackupCopies(String),
-    BackupCopied(VaultId, String),
-    BackupVerified(VaultId, String),
+    BackupCopied(String),
+    BackupVerified(String),
     BackupHistory(VaultId, Vec<backup_copies::CopyInfo>),
     ProtectedHistory(OpenReceipt, String, protected_history::Page),
     HistoryContents(Checkpoint, protected_history::Contents),
     ProtectedRelease(protected_release::Target, protected_release::State),
     /// Policy rows and, after a restore on this PC, when it was verified.
-    DashboardPolicy(VaultId, Vec<protected_policy::Row>, Option<u64>),
+    DashboardPolicy(
+        VaultId,
+        Vec<protected_policy::Row>,
+        Option<u64>,
+        home::SetupState,
+    ),
     EnrollmentNeeded(VaultId),
     RecoverySetup(u32),
     DashboardPolicyEdit(VaultId, vault_protocol::broker::restore::State),
@@ -816,6 +821,21 @@ struct KeyAssociationScope {
     local_setup: bool,
 }
 
+impl KeyAssociationScope {
+    /// Windows lets only an administrator open a security key's USB interface
+    /// for the service (ADR 0706), so setup asks for that approval at once.
+    fn setup(vault: VaultId) -> Self {
+        Self {
+            vault,
+            resume_file: None,
+            resume_folder: None,
+            assisted: true,
+            replacement: None,
+            local_setup: true,
+        }
+    }
+}
+
 struct OpenMonitor {
     receipt: OpenReceipt,
     subject: OpenSubject,
@@ -924,6 +944,9 @@ thread_local! {
     static KEY_REMOVED: Cell<bool> = const { Cell::new(false) };
     // The service refused dashboard policy because this account has no enrolled key.
     static ENROLLMENT_NEEDED: Cell<bool> = const { Cell::new(false) };
+    static SETUP_STATE: RefCell<home::SetupState> = const {
+        RefCell::new(home::SetupState { uncreated: Vec::new(), key_unwatched: false })
+    };
     /// The dashboard says sessions are closing until the service reports the lock.
     static LOCK_CLOSING: Cell<bool> = const { Cell::new(false) };
     /// A folder whose approved addition continues into its setup.
@@ -1387,9 +1410,8 @@ unsafe extern "system" fn window_proc(
                     home::preference(window, wparam as u16)
                 }
                 (KEYS, 0) => open_security_keys(window),
-                (SETUP, 0) if ENROLLMENT_NEEDED.get() => open_security_keys(window),
-                (SETUP, 0) => open_collection_setup(window, SetupKind::FirstFile),
-                (DASHBOARD_UNLOCK, 0) => unlock_dashboard_folder(window),
+                (SETUP, 0) => home::run_step(window),
+                (DASHBOARD_UNLOCK, 0) => unlock_dashboard_folder(window, None),
                 (DASHBOARD_LOCK, 0) => start_lock(window),
                 (DASHBOARD_BACKUP, 0) => open_vault_backup(window),
                 (DASHBOARD_STOP, 0) => stop_protecting_folder(window),
@@ -1858,7 +1880,13 @@ fn build_controls(window: HWND, instance: HINSTANCE) -> bool {
             BUSINESS,
             [244, 308, 206, 34],
         ),
-        (w!("BUTTON"), w!(""), WS_TABSTOP, SETUP, [28, 382, 206, 36]),
+        (
+            w!("BUTTON"),
+            w!(""),
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+            SETUP,
+            [28, 382, 206, 36],
+        ),
         (
             w!("STATIC"),
             w!(""),
@@ -3275,24 +3303,28 @@ fn check_first_import(window: HWND, scope: first_import::Scope) {
 }
 
 fn check_dedicated_setup(window: HWND, scope: first_import::Scope, choose_recovery_package: bool) {
-    run_request(window, "Checking Mexasafe folder setup…", move || {
-        let state = inspect_state(Kind::DedicatedRoot, scope.vault, scope.collection)?;
-        if state == import::State::NoSetupRecord {
-            let first = inspect_state(Kind::Document, scope.vault, scope.collection)?;
-            if first != import::State::NoSetupRecord {
-                return Ok(Completed::FirstImport {
-                    scope,
-                    state: first,
-                    source: None,
-                });
+    run_request(
+        window,
+        home::tr("Checking folder setup…", "Revisando la carpeta…"),
+        move || {
+            let state = inspect_state(Kind::DedicatedRoot, scope.vault, scope.collection)?;
+            if state == import::State::NoSetupRecord {
+                let first = inspect_state(Kind::Document, scope.vault, scope.collection)?;
+                if first != import::State::NoSetupRecord {
+                    return Ok(Completed::FirstImport {
+                        scope,
+                        state: first,
+                        source: None,
+                    });
+                }
             }
-        }
-        Ok(Completed::DedicatedSetup {
-            scope,
-            state,
-            choose_recovery_package,
-        })
-    });
+            Ok(Completed::DedicatedSetup {
+                scope,
+                state,
+                choose_recovery_package,
+            })
+        },
+    );
 }
 
 fn submit_dedicated_setup(window: HWND, scope: first_import::Scope) {
@@ -3309,7 +3341,10 @@ fn submit_dedicated_setup(window: HWND, scope: first_import::Scope) {
     }
     run_request(
         window,
-        "Review and approve creation of the Mexasafe folder.",
+        home::tr(
+            "Checking your recovery files. Approve with your security key when Windows asks.",
+            "Comprobando tus archivos de recuperación. Aprueba con tu llave cuando Windows lo pida.",
+        ),
         move || {
             let state = start_setup(
                 Kind::DedicatedRoot,
@@ -3768,7 +3803,10 @@ fn check_enrollment(window: HWND, ticket: RequestId, vault: Option<VaultId>, loc
 fn select_connected_key(window: HWND, scope: KeyAssociationScope) {
     run_request(
         window,
-        "Looking for connected security keys…",
+        home::tr(
+            "Looking for connected security keys…",
+            "Buscando llaves conectadas…",
+        ),
         move || {
             Ok(Completed::ConnectedKeys(
                 scope,
@@ -3781,7 +3819,10 @@ fn select_connected_key(window: HWND, scope: KeyAssociationScope) {
 fn associate_selected_key(window: HWND, scope: KeyAssociationScope, instance: String) {
     run_request(
         window,
-        "Keep the key connected. When it lights up, touch it to start monitoring.",
+        home::tr(
+            "Approve the Windows administrator prompt. Keep the key connected and touch it when it lights up.",
+            "Aprueba el aviso de administrador de Windows. Deja la llave conectada y tócala cuando se encienda.",
+        ),
         move || {
             if let Some(credential) = scope.replacement {
                 association_requests::associate_replacement(scope.vault, credential, &instance)?;
@@ -5728,7 +5769,7 @@ fn review_vault_recovery(window: HWND, vault: VaultId, unix_seconds: u64) {
     }
     match dialogs::show_restored_vault(window, unix_seconds) {
         Ok(dialogs::RestoredVaultAction::Verify) if current() && dashboard_visible() => {
-            unlock_dashboard_folder(window)
+            unlock_dashboard_folder(window, None)
         }
         Ok(dialogs::RestoredVaultAction::Verify) if current() => unlock_file_names(window),
         Ok(dialogs::RestoredVaultAction::ReplaceKey) if current() => {
@@ -5788,7 +5829,7 @@ fn poll_dashboard_session(window: HWND) {
             status(window, LOCK_CLOSED);
             set_label(window, LOCK_STATUS_LABEL, "");
             // Catch up a missed daily backup now that the vault is locked (ADR 0817).
-            if !home::choosing_destinations() && !REQUEST.with_borrow(Option::is_some) {
+            if !home::backup_is_next() && !REQUEST.with_borrow(Option::is_some) {
                 run_request(
                     window,
                     home::tr("Checking backup status…", "Consultando respaldos…"),
@@ -7135,13 +7176,32 @@ fn load_dashboard_policy(window: HWND) {
                         let restored = request_vault_activity(vault)
                             .ok()
                             .and_then(|entries| recovery::pending_restore(&entries));
-                        return Ok(Completed::DashboardPolicy(vault, rows, restored));
+                        let setup = home::SetupState {
+                            uncreated: rows
+                                .iter()
+                                .filter_map(|row| match row {
+                                    protected_policy::Row::Folder { collection, .. } => {
+                                        Some(*collection)
+                                    }
+                                    _ => None,
+                                })
+                                .filter(|&id| uncreated(vault, id))
+                                .collect(),
+                            key_unwatched: association_requests::monitoring(vault) == Ok(false),
+                        };
+                        return Ok(Completed::DashboardPolicy(vault, rows, restored, setup));
                     }
                 }
             }
             Err("The service returned an incomplete policy list.")
         },
     );
+}
+
+/// "Microsoft Excel" instead of its file name, for lists in running text.
+fn short_program_name(path: &str) -> String {
+    let file = path.rsplit('\\').next().unwrap_or(path);
+    program_info(path, "FileDescription").unwrap_or_else(|| file.to_owned())
 }
 
 /// Name the program before its folder:
@@ -7232,7 +7292,12 @@ fn program_label_names_the_program_first() {
     assert_eq!(program_label("EXCEL.EXE"), "EXCEL.EXE");
 }
 
-fn show_dashboard_policy(window: HWND, vault: VaultId, rows: Vec<protected_policy::Row>) {
+fn show_dashboard_policy(
+    window: HWND,
+    vault: VaultId,
+    rows: Vec<protected_policy::Row>,
+    setup: home::SetupState,
+) {
     if !dashboard_visible() || read_id(window, VAULT_FIELD).is_some_and(|id| id != vault.0) {
         return;
     }
@@ -7273,11 +7338,13 @@ fn show_dashboard_policy(window: HWND, vault: VaultId, rows: Vec<protected_polic
         set_list(window, DASHBOARD_PROGRAMS, &programs.join("\r\n"));
     }
     DASHBOARD_POLICY.with(|policy| policy.replace(rows));
+    // Filling in the vault field above clears what an earlier vault left.
+    SETUP_STATE.set(setup);
     home::refresh(window);
     DASHBOARD_SESSION.with_borrow_mut(|session| session.refresh(vault));
     update_dashboard_controls(window);
     status(window, "");
-    home::offer_setup(window);
+    home::offer_replacement(window);
 }
 
 fn folder_path(collection: [u8; 16]) -> Option<String> {
@@ -7322,7 +7389,16 @@ fn open_protected_folder(window: HWND, collection: [u8; 16]) {
     }
 }
 
-fn unlock_dashboard_folder(window: HWND) {
+/// Whether a folder has no vault copy yet. A failed read counts as no.
+// ponytail: about a third of a second per folder on each policy load; ask for
+// all folders in one request if vaults get many of them.
+fn uncreated(vault: VaultId, collection: [u8; 16]) -> bool {
+    inspect_state(Kind::DedicatedRoot, vault, collection) == Ok(import::State::NoSetupRecord)
+        && inspect_state(Kind::Document, vault, collection) == Ok(import::State::NoSetupRecord)
+}
+
+/// Unlock `only`, or let the user choose when there are several folders.
+fn unlock_dashboard_folder(window: HWND, only: Option<[u8; 16]>) {
     use vault_protocol::broker::protected_session::State;
     match dashboard_session_state(window) {
         Some(State::Locked) => (),
@@ -7350,7 +7426,9 @@ fn unlock_dashboard_folder(window: HWND) {
         policy
             .iter()
             .filter_map(|row| match row {
-                protected_policy::Row::Folder { collection, path } => {
+                protected_policy::Row::Folder { collection, path }
+                    if only.is_none_or(|only| only == *collection) =>
+                {
                     Some((*collection, path.clone()))
                 }
                 _ => None,
@@ -7393,9 +7471,7 @@ fn unlock_dashboard_folder(window: HWND) {
         move || {
             // An added folder has no sealed root until Initialize creates it,
             // and the service then ends the unlock without a reason.
-            let missing =
-                |kind| inspect_state(kind, vault, collection) == Ok(import::State::NoSetupRecord);
-            if missing(Kind::DedicatedRoot) && missing(Kind::Document) {
+            if uncreated(vault, collection) {
                 return Err(FOLDER_NOT_INITIALIZED);
             }
             Ok(Completed::Open {
@@ -7677,6 +7753,7 @@ fn update_dashboard_controls(window: HWND) {
     let locked = state == Some(State::Locked) && !locking;
     let unlocking = state == Some(State::Unlocking);
     let can_manage = !busy && (locked || (active && !locking));
+    home::update_step(window, locked, active);
     set_label(
         window,
         DASHBOARD_LOCK_STATE,
@@ -7684,6 +7761,8 @@ fn update_dashboard_controls(window: HWND) {
             home::tr("Key unavailable", "Llave no disponible")
         } else if ENROLLMENT_NEEDED.get() {
             "Security key not set up"
+        } else if locked && let Some(heading) = home::step_heading() {
+            heading
         } else if locking {
             "Locking vault access…"
         } else if active && DASHBOARD_SESSION.with_borrow(|session| session.unsaved) {
@@ -8449,7 +8528,7 @@ fn poll(window: HWND) {
                                 .iter()
                                 .any(|outcome| matches!(outcome, backup_copies::Outcome::Copied(_)))
                             {
-                                Ok(Completed::BackupCopied(vault, message))
+                                Ok(Completed::BackupCopied(message))
                             } else {
                                 Ok(Completed::BackupCopies(message))
                             }
@@ -8531,7 +8610,7 @@ fn poll(window: HWND) {
                             ),
                             move || {
                                 backup_copies::check_newest(vault, &backup_copies::load(vault))
-                                    .map(|message| Completed::BackupVerified(vault, message))
+                                    .map(Completed::BackupVerified)
                             },
                         );
                     }
@@ -8596,21 +8675,15 @@ fn poll(window: HWND) {
             home::refresh(window);
             dialogs::show_vault_backup(window, &message);
         }
-        Ok(Completed::BackupCopied(vault, message)) => {
+        Ok(Completed::BackupCopied(message)) => {
             status(window, "");
             home::refresh(window);
             dialogs::show_vault_backup(window, &message);
-            if read_id(window, VAULT_FIELD) == Some(vault.0) {
-                home::offer_check(window);
-            }
         }
-        Ok(Completed::BackupVerified(vault, message)) => {
+        Ok(Completed::BackupVerified(message)) => {
             status(window, "");
             home::refresh(window);
             dialogs::show_vault_backup(window, &message);
-            if read_id(window, VAULT_FIELD) == Some(vault.0) {
-                home::finish_backup_guide(window);
-            }
         }
         Ok(Completed::HistoryContents(checkpoint, page)) => {
             status(window, "");
@@ -8695,22 +8768,15 @@ fn poll(window: HWND) {
                 home::refresh(window);
                 if home::restoring() {
                     set_controls(window, true);
-                    home::offer_key(window);
+                    home::offer_replacement(window);
                     return;
                 }
-                home::offer_key(window);
-                status(
-                    window,
-                    home::tr(
-                        "Connect your security key, then choose Set up key. Windows will ask for your PIN and a touch.",
-                        "Conecta tu llave y elige Configurar llave. Windows te pedirá tu PIN y un toque.",
-                    ),
-                );
+                status(window, "");
             }
         }
-        Ok(Completed::DashboardPolicy(vault, rows, restored)) => {
+        Ok(Completed::DashboardPolicy(vault, rows, restored, setup)) => {
             ENROLLMENT_NEEDED.set(false);
-            show_dashboard_policy(window, vault, rows);
+            show_dashboard_policy(window, vault, rows, setup);
             // A folder added from Manage folders goes straight on to its setup.
             // It stays pending until a reload shows the approved folder.
             let added = FOLDER_TO_SET_UP.with_borrow(|added| {
@@ -8942,7 +9008,11 @@ fn poll(window: HWND) {
                 return;
             }
         }
-        Ok(Completed::ServiceChecked(Ok(version))) if version < MIN_SECURITY_KEY_API_VERSION => {
+        // The demo build shows the screens on a PC without key support.
+        Ok(Completed::ServiceChecked(Ok(version)))
+            if version < MIN_SECURITY_KEY_API_VERSION
+                && !cfg!(all(debug_assertions, feature = "desktop-demo")) =>
+        {
             SERVICE_REPORT.set(false);
             close_service_page(window);
             KEY_API_UNAVAILABLE.set(true);
@@ -9797,8 +9867,7 @@ fn poll(window: HWND) {
             } else if scope.local_setup
                 && read_id(window, VAULT_FIELD).map(VaultId) == Some(scope.vault)
             {
-                if dashboard_visible() && ENROLLMENT_NEEDED.get() {
-                    home::after_enrollment();
+                if dashboard_visible() {
                     load_dashboard_policy(window);
                     return;
                 }
@@ -9823,7 +9892,7 @@ fn poll(window: HWND) {
         Ok(Completed::ConnectedKeys(scope, keys)) => {
             status(window, "");
             set_controls(window, true);
-            if scope.resume_folder.is_some()
+            if (scope.resume_folder.is_some() || scope.local_setup)
                 && let Ok([key]) = keys.as_deref()
             {
                 associate_selected_key(window, scope, key.instance.clone());
@@ -9845,6 +9914,19 @@ fn poll(window: HWND) {
             local_setup,
         }) => {
             status(window, "");
+            if local_setup
+                && dashboard_visible()
+                && let Some(vault) = vault
+                && read_id(window, VAULT_FIELD) == Some(vault.0)
+                && matches!(
+                    receipt.state,
+                    vault_protocol::broker::enrollment::State::ReadyToAssociate(_)
+                )
+            {
+                set_controls(window, true);
+                select_connected_key(window, KeyAssociationScope::setup(vault));
+                return;
+            }
             let next = enrollment::show_receipt(window, &receipt, vault);
             set_controls(window, true);
             match next {
@@ -9890,7 +9972,6 @@ fn poll(window: HWND) {
                 )
                 && REQUEST.with_borrow(Option::is_none)
             {
-                home::after_enrollment();
                 load_dashboard_policy(window);
             }
             return;
@@ -9938,7 +10019,9 @@ fn poll(window: HWND) {
                 submit_dedicated_setup(window, scope);
                 return;
             }
-            if matches!(state, import::State::Committed(_)) && home::folder_ready(window) {
+            if matches!(state, import::State::Committed(_)) && dashboard_visible() {
+                home::navigate(window, HOME);
+                load_dashboard_policy(window);
                 return;
             }
             let action = first_import::show_dedicated_result(window, state);

@@ -171,17 +171,17 @@ pub(super) fn choose(
             ),
         ),
         task_button(
-            ASSOCIATE,
+            ASSOCIATE_ASSISTED,
             localized_wide!(
-                "Use the connected key\nLet Mexasafe lock the vault when this key is removed.",
-                "Usar la llave conectada\nPermite que Mexasafe bloquee la bóveda al retirar esta llave."
+                "Use the connected key\nLet Mexasafe lock the vault when this key is removed. Windows asks for administrator approval.",
+                "Usar la llave conectada\nPermite que Mexasafe bloquee la bóveda al retirar esta llave. Windows pide aprobación de administrador."
             ),
         ),
         task_button(
-            ASSOCIATE_ASSISTED,
+            ASSOCIATE,
             localized_wide!(
-                "Use the connected key with administrator help\nFor keys that need an administrator's approval.",
-                "Usar la llave con ayuda del administrador\nPara llaves que requieren su aprobación."
+                "Use the connected key without administrator approval\nOnly for keys that Windows lets Mexasafe open directly.",
+                "Usar la llave sin aprobación de administrador\nSolo para llaves que Windows permite abrir directamente."
             ),
         ),
         check_setup(),
@@ -503,8 +503,8 @@ pub(super) fn show_receipt(
             localized_wide!("Security key set up", "Llave de seguridad registrada"),
             crate::window::home::tr("Keep the same key plugged in and choose Use the connected key, so Mexasafe can lock the vault when the key is removed.", "Deja esta llave conectada y elige Usar la llave conectada para que Mexasafe bloquee la bóveda al retirarla.").to_owned(),
             vec![
-                task_button(ASSOCIATE, localized_wide!("Use the connected key", "Usar la llave conectada")),
-                task_button(ASSOCIATE_ASSISTED, localized_wide!("Use the connected key with administrator help", "Usar la llave con ayuda del administrador")),
+                task_button(ASSOCIATE_ASSISTED, localized_wide!("Use the connected key", "Usar la llave conectada")),
+                task_button(ASSOCIATE, localized_wide!("Use it without administrator approval", "Usarla sin aprobación de administrador")),
             ],
         ),
         State::ReadyToAssociate(record) => (
@@ -527,7 +527,7 @@ pub(super) fn show_receipt(
         ),
         State::Failed => (
             localized_wide!("Key setup ended", "Finalizó el registro de la llave"),
-            crate::window::home::tr("Key setup failed or was canceled. Check the hardware prompt and try again when ready.", "El registro falló o se canceló. Revisa la solicitud de la llave y vuelve a intentarlo.").into(),
+            crate::window::home::tr("Key setup failed or was canceled. Try again when ready.\n\nIf it keeps failing, check your key model. Mexasafe's guided setup works only with the Security Key NFC by Yubico.", "El registro falló o se canceló. Vuelve a intentarlo.\n\nSi sigue fallando, revisa el modelo de tu llave. La configuración guiada solo funciona con la Security Key NFC de Yubico.").into(),
             vec![],
         ),
         State::Pending(_) => (

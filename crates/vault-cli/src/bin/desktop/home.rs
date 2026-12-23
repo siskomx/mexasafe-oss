@@ -118,8 +118,8 @@ thread_local! {
     static REFRESHED: Cell<Option<Instant>> = const { Cell::new(None) };
     static TRAY_STATE: Cell<Option<vault_protocol::broker::protected_session::State>> = const { Cell::new(None) };
     static TRAY_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static GUIDE: Cell<Option<Guide>> = const { Cell::new(None) };
-    static FIRST_SETUP: Cell<bool> = const { Cell::new(false) };
+    static RESTORING: Cell<bool> = const { Cell::new(false) };
+    static NEXT: RefCell<Option<Step>> = const { RefCell::new(None) };
     static FOLDER_STATE: Cell<Option<(Option<vault_protocol::broker::protected_session::State>, bool)>> = const { Cell::new(None) };
     static CAPACITY_ALERT: Cell<Option<Instant>> = const { Cell::new(None) };
     static ALERTED: Cell<bool> = const { Cell::new(false) };
@@ -442,8 +442,7 @@ fn select_vault(vault: Option<VaultId>) -> bool {
     // Initial discovery binds the guide. A different selection cancels
     // remaining UI actions without attempting to cancel a service commit.
     if previous.is_some() {
-        GUIDE.set(None);
-        FIRST_SETUP.set(false);
+        RESTORING.set(false);
         RESTORE_BATCH.with_borrow_mut(Option::take);
         FOLDER_TO_SET_UP.with_borrow_mut(Option::take);
     }
@@ -457,6 +456,8 @@ fn select_vault(vault: Option<VaultId>) -> bool {
     BACKUP_UNCONFIGURED.set(false);
     RECOVERY_SHOWN.set(false);
     ENROLLMENT_NEEDED.set(false);
+    SETUP_STATE.with_borrow_mut(|setup| *setup = Default::default());
+    NEXT.with_borrow_mut(Option::take);
     DASHBOARD_POLICY.with_borrow_mut(Vec::clear);
     DASHBOARD_SESSION.with_borrow_mut(|session| *session = Default::default());
     REFRESHED.set(None);
@@ -488,21 +489,20 @@ fn switching_vault_clears_old_guidance_and_capabilities() {
         spanish: true,
         ..Options::default()
     });
-    GUIDE.set(Some(Guide::Key));
+    RESTORING.set(true);
     assert!(select_vault(Some(first)));
-    assert!(GUIDE.get() == Some(Guide::Key));
+    assert!(restoring());
     FEATURES.set(protected_policy::Features {
         sharing: true,
         ..Default::default()
     });
     BACKUP_UNCONFIGURED.set(true);
     KEY_REMOVED.set(true);
-    GUIDE.set(Some(Guide::Check));
     assert!(!select_vault(Some(first)));
     assert!(business_action(SHARING_MENU));
     assert!(!business_action(SQL_SERVER_MENU));
     assert!(select_vault(Some(second)));
-    assert!(GUIDE.get().is_none());
+    assert!(!restoring());
     assert!(!business_action(SHARING_MENU));
     assert!(!BACKUP_UNCONFIGURED.get() && !KEY_REMOVED.get());
     assert!(translate(DASHBOARD_STATUS, LOCK_CLOSED).contains("bloqueadas"));
@@ -532,15 +532,301 @@ pub(super) fn business_action(command: u16) -> bool {
     OPTIONS.get().business && configured
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Guide {
-    Key,
-    Restore,
-    Folder,
-    Unlock,
-    Lock,
+/// What the installed service says about an unfinished setup.
+#[derive(Default)]
+pub(super) struct SetupState {
+    /// Folders whose vault copy does not exist yet.
+    pub(super) uncreated: Vec<[u8; 16]>,
+    /// The key is registered, but nothing watches it for removal.
+    pub(super) key_unwatched: bool,
+}
+
+/// The one thing to do next. It follows from the state of the vault, so that
+/// closing a dialog or restarting the app never loses the place.
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    AddKey,
+    ConnectKey,
+    /// Create the vault copy of a folder with the recovery files.
+    Prepare([u8; 16], String),
+    /// Encrypt what is still an ordinary folder.
+    Protect([u8; 16], String),
     Backup,
-    Check,
+}
+
+/// `plain` tells whether an ordinary folder is at a path. Its files are not
+/// protected. An open protected folder is a mount point there instead.
+fn next_step(
+    key_needed: bool,
+    setup: &SetupState,
+    folders: &[([u8; 16], String)],
+    locked: bool,
+    plain: impl Fn(&str) -> bool,
+    backed_up: bool,
+) -> Option<Step> {
+    if key_needed {
+        return Some(Step::AddKey);
+    }
+    if folders.is_empty() {
+        return None;
+    }
+    folders
+        .iter()
+        .find(|(id, _)| setup.uncreated.contains(id))
+        .map(|(id, path)| Step::Prepare(*id, path.clone()))
+        .or_else(|| {
+            folders
+                .iter()
+                .find(|(_, path)| plain(path))
+                .map(|(id, path)| Step::Protect(*id, path.clone()))
+        })
+        .map(|step| {
+            if setup.key_unwatched && locked {
+                Step::ConnectKey
+            } else {
+                step
+            }
+        })
+        .or((!backed_up).then_some(Step::Backup))
+}
+
+#[test]
+fn the_next_step_follows_from_the_state_of_the_vault() {
+    let folders = [([1; 16], "C:\\A".to_owned()), ([2; 16], "C:\\B".to_owned())];
+    let step = |needed, uncreated: &[[u8; 16]], unwatched, locked, plain: &[&str], backed_up| {
+        let setup = SetupState {
+            uncreated: uncreated.to_vec(),
+            key_unwatched: unwatched,
+        };
+        let plain = |path: &str| plain.contains(&path);
+        next_step(needed, &setup, &folders, locked, plain, backed_up)
+    };
+    let (a, b) = ([1; 16], [2; 16]);
+    assert_eq!(
+        step(true, &[a], true, false, &[], false),
+        Some(Step::AddKey)
+    );
+    assert_eq!(
+        step(false, &[a], true, true, &["C:\\A"], false),
+        Some(Step::ConnectKey)
+    );
+    assert_eq!(
+        step(false, &[a], false, true, &["C:\\A"], false),
+        Some(Step::Prepare(a, "C:\\A".into()))
+    );
+    assert_eq!(
+        step(false, &[], false, true, &["C:\\B"], true),
+        Some(Step::Protect(b, "C:\\B".into()))
+    );
+    // It stays the next step while another folder is open.
+    assert_eq!(
+        step(false, &[], false, false, &["C:\\B"], false),
+        Some(Step::Protect(b, "C:\\B".into()))
+    );
+    assert_eq!(
+        step(false, &[], false, false, &[], false),
+        Some(Step::Backup)
+    );
+    // An unplugged key is normal once everything is protected.
+    assert_eq!(step(false, &[], true, true, &[], true), None);
+}
+
+impl Step {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::AddKey => tr(
+                "Set up your security key",
+                "Configura tu llave de seguridad",
+            ),
+            Self::ConnectKey => tr("Connect your security key", "Conecta tu llave de seguridad"),
+            Self::Prepare(..) | Self::Protect(..) => tr("Not protected yet", "Aún sin proteger"),
+            Self::Backup => tr("Make your first backup", "Crea tu primer respaldo"),
+        }
+    }
+
+    fn button(&self, open: bool) -> &'static str {
+        match self {
+            Self::Prepare(..) | Self::Protect(..) if open => {
+                tr("Lock the open folder", "Bloquear la carpeta")
+            }
+            Self::AddKey => tr("Set up my key…", "Configurar mi llave…"),
+            Self::ConnectKey => tr("Connect my key…", "Conectar mi llave…"),
+            Self::Prepare(..) => tr("Use my recovery files…", "Usar mis archivos…"),
+            Self::Protect(..) => tr("Protect this folder", "Proteger esta carpeta"),
+            Self::Backup if open => tr("Lock, then back up", "Bloquear y respaldar"),
+            Self::Backup => tr("Back up now…", "Respaldar ahora…"),
+        }
+    }
+
+    fn text(&self, open: bool, backed_up: bool, programs: &str) -> String {
+        let number = match self {
+            Self::AddKey | Self::ConnectKey => 1,
+            Self::Prepare(..) => 2,
+            Self::Protect(..) => 3,
+            Self::Backup => 4,
+        };
+        // A folder added later is not part of the first setup.
+        let place = if backed_up {
+            String::new()
+        } else if spanish() {
+            format!("Paso {number} de 4 · ")
+        } else {
+            format!("Step {number} of 4 · ")
+        };
+        let body = match self {
+            Self::AddKey => tr(
+                "Plug in your security key. Windows asks for its PIN and a touch, then for administrator approval so that Mexasafe can lock your folders when you unplug it.\r\nDid you restore a backup? Choose Recovery instead.",
+                "Conecta tu llave. Windows pide su PIN y un toque, y luego aprobación de administrador para que Mexasafe bloquee tus carpetas al retirarla.\r\n¿Restauraste un respaldo? Elige Recuperación.",
+            )
+            .to_owned(),
+            Self::ConnectKey => tr(
+                "Your key is registered. Plug it in and approve the Windows administrator prompt, so that Mexasafe can lock your folders when you unplug it.",
+                "Tu llave está registrada. Conéctala y aprueba el aviso de administrador de Windows para que Mexasafe bloquee tus carpetas al retirarla.",
+            )
+            .to_owned(),
+            Self::Prepare(..) => tr(
+                "Plug in your recovery USB drive. Mexasafe checks that your two recovery files can open this vault before it encrypts anything.",
+                "Conecta tu USB de recuperación. Mexasafe comprueba que tus dos archivos de recuperación abren esta bóveda antes de cifrar.",
+            )
+            .to_owned(),
+            Self::Protect(..) => format!(
+                "{}\r\n{} {programs}.\r\n{}",
+                tr(
+                    "These files are still readable. Mexasafe encrypts each one, checks it, then deletes the original.",
+                    "Estos archivos aún se pueden leer. Mexasafe cifra y comprueba cada uno, y luego borra el original.",
+                ),
+                tr("Programs that can open them:", "Programas que pueden abrirlos:"),
+                tr(
+                    "Need another one? Add it first in Folders → Manage programs.",
+                    "¿Necesitas otro? Agrégalo antes en Carpetas → Administrar programas.",
+                )
+            ),
+            Self::Backup if open => tr(
+                "Your folder is protected. Open a few files to check them. Then lock the folder and copy a backup to a USB drive or sync folder.",
+                "Tu carpeta está protegida. Abre algunos archivos para comprobarlos. Luego bloquéala y copia un respaldo a una USB o carpeta sincronizada.",
+            )
+            .to_owned(),
+            Self::Backup => tr(
+                "Your files are encrypted, but the only copy is on this PC. Choose a USB drive or sync folder for your backups.",
+                "Tus archivos están cifrados, pero la única copia está en este equipo. Elige una USB o carpeta sincronizada para tus respaldos.",
+            )
+            .to_owned(),
+        };
+        let subject = match self {
+            Self::Prepare(_, path) | Self::Protect(_, path) => path,
+            _ => self.title(),
+        };
+        format!("{place}{subject}\r\n{body}")
+    }
+}
+
+fn plain_folder(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
+fn folders() -> Vec<([u8; 16], String)> {
+    DASHBOARD_POLICY.with_borrow(|rows| {
+        rows.iter()
+            .filter_map(|row| match row {
+                protected_policy::Row::Folder { collection, path } => {
+                    Some((*collection, path.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn backed_up(window: HWND) -> bool {
+    BACKUP_UNCONFIGURED.get()
+        || read_id(window, VAULT_FIELD)
+            .map(VaultId)
+            .is_none_or(backup_copies::has_copy)
+}
+
+/// Work out the next step again and show it on Home.
+pub(super) fn update_step(window: HWND, locked: bool, open: bool) {
+    let step = if KEY_API_UNAVAILABLE.get() || RESTORING.get() {
+        None
+    } else if ENROLLMENT_NEEDED.get() || locked || open {
+        SETUP_STATE.with_borrow(|setup| {
+            next_step(
+                ENROLLMENT_NEEDED.get(),
+                setup,
+                &folders(),
+                locked,
+                plain_folder,
+                backed_up(window),
+            )
+        })
+    } else {
+        // Between states, such as while unlocking, the last step stays.
+        return;
+    };
+    if NEXT.with_borrow(|next| *next != step) {
+        NEXT.set(step);
+        refresh(window);
+    }
+    if let Some((text, button)) = step_text(window, open) {
+        set_label(window, SETUP, button);
+        if PAGE.get() == HOME {
+            set_label(window, HEALTH, &text);
+        }
+    }
+}
+
+fn step_text(window: HWND, open: bool) -> Option<(String, &'static str)> {
+    NEXT.with_borrow(|next| {
+        let step = next.as_ref()?;
+        let programs = DASHBOARD_POLICY.with_borrow(|rows| {
+            rows.iter()
+                .filter_map(|row| match row {
+                    protected_policy::Row::Program { path, .. } => Some(short_program_name(path)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        Some((
+            step.text(open, backed_up(window), &programs),
+            step.button(open),
+        ))
+    })
+}
+
+/// The heading while something still keeps files unprotected.
+pub(super) fn step_heading() -> Option<&'static str> {
+    NEXT.with_borrow(|next| match next.as_ref()? {
+        Step::Backup => None,
+        step => Some(step.title()),
+    })
+}
+
+pub(super) fn backup_is_next() -> bool {
+    NEXT.with_borrow(|next| *next == Some(Step::Backup))
+}
+
+pub(super) fn run_step(window: HWND) {
+    let Some(vault) = read_id(window, VAULT_FIELD).map(VaultId) else {
+        return;
+    };
+    match NEXT.with_borrow(Clone::clone) {
+        Some(Step::Prepare(..) | Step::Protect(..) | Step::Backup)
+            if dashboard_unlocked(window) =>
+        {
+            start_lock(window)
+        }
+        Some(Step::AddKey) => {
+            submit_security_key_action(window, enrollment::Action::Enroll(vault));
+        }
+        Some(Step::ConnectKey) => select_connected_key(window, KeyAssociationScope::setup(vault)),
+        Some(Step::Prepare(collection, _)) => {
+            check_dedicated_setup(window, first_import::Scope { vault, collection }, true);
+        }
+        Some(Step::Protect(collection, _)) => unlock_dashboard_folder(window, Some(collection)),
+        Some(Step::Backup) => open_vault_backup(window),
+        None => {}
+    }
 }
 
 pub(super) fn begin_guide(spanish: bool, restore: bool) {
@@ -548,11 +834,27 @@ pub(super) fn begin_guide(spanish: bool, restore: bool) {
     options.spanish = spanish;
     OPTIONS.set(options);
     let _ = options.save();
-    GUIDE.set(Some(if restore { Guide::Restore } else { Guide::Key }));
+    RESTORING.set(restore);
 }
 
-fn continue_with(window: HWND, command: u16, message: &str) {
-    let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+pub(super) fn restoring() -> bool {
+    RESTORING.get()
+}
+
+/// After a restore the vault waits for a new key, which Recovery sets up.
+pub(super) fn offer_replacement(window: HWND) {
+    if !RESTORING.replace(false) {
+        return;
+    }
+    RECOVERY_SHOWN.set(true);
+    navigate(window, RECOVERY);
+    let text: Vec<u16> = tr(
+        "Your backup is back. Next, replace the locked security key. Then unlock and check your restored files.",
+        "Tu respaldo está de vuelta. Ahora reemplaza la llave bloqueada. Luego desbloquea y verifica tus archivos.",
+    )
+    .encode_utf16()
+    .chain([0])
+    .collect();
     // SAFETY: the dialog borrows the live owner. Queue the same UI command
     // after the current service callback has re-enabled its controls.
     unsafe {
@@ -564,126 +866,8 @@ fn continue_with(window: HWND, command: u16, message: &str) {
         ) == IDOK
             && IsWindow(window) != 0
         {
-            PostMessageW(window, WM_COMMAND, command as usize, 0);
+            PostMessageW(window, WM_COMMAND, DASHBOARD_RECOVERY as usize, 0);
         }
-    }
-}
-
-pub(super) fn restoring() -> bool {
-    GUIDE.get() == Some(Guide::Restore)
-}
-
-pub(super) fn offer_key(window: HWND) {
-    if restoring() {
-        offer_setup(window);
-        return;
-    }
-    if GUIDE.get() == Some(Guide::Key) {
-        GUIDE.set(Some(Guide::Folder));
-        continue_with(
-            window,
-            SETUP,
-            tr(
-                "2 / 5   Connect your security key. Enroll it using the Windows PIN and touch prompts.",
-                "2 / 5   Conecta y registra tu llave. Sigue las indicaciones de Windows para el PIN y el toque.",
-            ),
-        );
-    }
-}
-
-pub(super) fn folder_ready(window: HWND) -> bool {
-    if GUIDE.get() != Some(Guide::Folder) {
-        return false;
-    }
-    GUIDE.set(Some(Guide::Unlock));
-    navigate(window, HOME);
-    continue_with(
-        window,
-        DASHBOARD_UNLOCK,
-        tr(
-            "4 / 5   Unlock and review the folder and allowed apps. Use Folders to adjust programs, then lock to create your first backup.",
-            "4 / 5   Desbloquea y revisa la carpeta y los programas. Ajústalos en Carpetas y bloquea para crear tu primer respaldo.",
-        ),
-    );
-    true
-}
-
-pub(super) fn choosing_destinations() -> bool {
-    matches!(GUIDE.get(), Some(Guide::Lock | Guide::Backup))
-}
-
-pub(super) fn finish_backup_guide(window: HWND) {
-    if GUIDE.get() == Some(Guide::Check) {
-        GUIDE.set(None);
-        navigate(window, HOME);
-        status(
-            window,
-            tr(
-                "Backup checked. Disconnect the backup and recovery drives. Keep a separate copy away from this PC.",
-                "Respaldo comprobado. Desconecta las unidades de respaldo y recuperación. Guarda otra copia fuera de este equipo.",
-            ),
-        );
-    }
-}
-
-pub(super) fn offer_check(window: HWND) {
-    if GUIDE.get() == Some(Guide::Check) {
-        continue_with(
-            window,
-            DASHBOARD_BACKUP,
-            tr(
-                "5 / 5   Connect the recovery drive and choose Check newest backup to verify the copy.",
-                "5 / 5   Conecta la unidad de recuperación y elige Verificar el último respaldo para comprobar la copia.",
-            ),
-        );
-    }
-}
-
-pub(super) fn after_enrollment() {
-    FIRST_SETUP.set(true);
-}
-
-pub(super) fn offer_setup(window: HWND) {
-    let first = FIRST_SETUP.replace(false);
-    match GUIDE.get() {
-        Some(Guide::Restore) => {
-            GUIDE.set(None);
-            RECOVERY_SHOWN.set(true);
-            navigate(window, RECOVERY);
-            continue_with(
-                window,
-                DASHBOARD_RECOVERY,
-                tr(
-                    "Replace your locked key, then unlock and check your restored files.",
-                    "Reemplaza tu llave bloqueada, desbloquea y verifica tus archivos restaurados.",
-                ),
-            );
-            return;
-        }
-        Some(Guide::Key) | Some(Guide::Folder) if first || GUIDE.get() == Some(Guide::Key) => {
-            GUIDE.set(Some(Guide::Folder));
-            navigate(window, SETTINGS);
-            continue_with(
-                window,
-                SETUP,
-                tr(
-                    "3 / 5   Set up your protected folder. Have the recovery package and unlock key ready. Keep them on separate drives.",
-                    "3 / 5   Configura tu carpeta protegida. Ten listos el paquete y la clave de recuperación en unidades distintas.",
-                ),
-            );
-            return;
-        }
-        _ => {}
-    }
-    if first {
-        navigate(window, SETTINGS);
-        status(
-            window,
-            tr(
-                "Key enrolled. Choose Set up folder and use your recovery files. Then unlock to review your allowed programs.",
-                "Llave registrada. Configura la carpeta con tus archivos de recuperación. Desbloquea para revisar los programas.",
-            ),
-        );
     }
 }
 
@@ -703,12 +887,27 @@ pub(super) fn folder_states(
                 let protected_policy::Row::Folder { collection, path } = row else {
                     return None;
                 };
+                let uncreated =
+                    SETUP_STATE.with_borrow(|setup| setup.uncreated.contains(collection));
+                let elsewhere = !matches!(
+                    state,
+                    Some(State::Unlocked { collection: active }) if active == *collection
+                );
                 let label = match state {
+                    Some(State::Locked | State::Unlocked { .. })
+                        if elsewhere && (uncreated || plain_folder(path)) =>
+                    {
+                        tr("NOT protected yet", "Aún SIN proteger")
+                    }
                     Some(State::Locked) => tr("Locked", "Bloqueada"),
                     Some(State::Unlocked { collection: active }) if active == *collection => {
                         tr("Open", "Abierta")
                     }
-                    Some(State::Unlocked { .. }) => tr("Assigned", "Asignada"),
+                    // The service names one open folder; another open one is mounted.
+                    Some(State::Unlocked { .. }) if std::fs::symlink_metadata(path).is_ok() => {
+                        tr("Open", "Abierta")
+                    }
+                    Some(State::Unlocked { .. }) => tr("Locked", "Bloqueada"),
                     None if unavailable => tr("Status unavailable", "Estado no disponible"),
                     _ => tr("Checking", "Verificando"),
                 };
@@ -832,11 +1031,6 @@ pub(super) fn refresh(window: HWND) {
             (SPIKE, "Rapid change lock · Off", "Bloqueo por cambios · No")
         },
         (KEYS, "Security keys…", "Llaves de seguridad…"),
-        if ENROLLMENT_NEEDED.get() {
-            (SETUP, "Set up key…", "Configurar llave…")
-        } else {
-            (SETUP, "Set up folder…", "Configurar carpeta…")
-        },
     ] {
         let label = tr(english, spanish);
         if page == id {
@@ -917,13 +1111,19 @@ pub(super) fn refresh(window: HWND) {
             HEALTH,
             if KEY_API_UNAVAILABLE.get() {
                 tr(
-                    "Backup status unavailable. Open Recovery for instructions.\r\nUse a PC with WebAuthn API 6 or later to verify your key.",
-                    "Estado de respaldo no disponible. Consulta Recuperación.\r\nVerifica la llave en un equipo con WebAuthn API 6 o posterior.",
+                    "This version of Windows is too old to check security keys.\r\nInstall all Windows updates, then open Mexasafe again. Recovery has more help.",
+                    "Esta versión de Windows es demasiado antigua para verificar llaves.\r\nInstala todas las actualizaciones y abre Mexasafe otra vez. Recuperación tiene más ayuda.",
                 )
             } else {
                 tr("Waiting for vault details…", "Esperando datos…")
             },
         );
+    }
+    if let Some((text, button)) = step_text(window, dashboard_unlocked(window)) {
+        set_label(window, SETUP, button);
+        if page == HOME {
+            set_label(window, HEALTH, &text);
+        }
     }
     REFRESHED.set(Some(Instant::now()));
 }
@@ -932,6 +1132,7 @@ pub(super) fn layout(window: HWND, unlocked: bool, busy: bool) {
     let page = PAGE.get();
     let settings = page == SETTINGS;
     let manage = page == FOLDERS;
+    let step = NEXT.with_borrow(Option::is_some);
     for (id, visible) in [
         (DASHBOARD_LOCK, unlocked),
         (DASHBOARD_FOLDERS, manage || page == HOME),
@@ -948,7 +1149,7 @@ pub(super) fn layout(window: HWND, unlocked: bool, busy: bool) {
         (HELP, settings || page == RECOVERY || page == BACKUPS),
         (
             DASHBOARD_BACKUP,
-            page == BACKUPS || page == HOME && !unlocked && !KEY_API_UNAVAILABLE.get(),
+            page == BACKUPS || page == HOME && !unlocked && !step && !KEY_API_UNAVAILABLE.get(),
         ),
         (
             DASHBOARD_RECOVERY,
@@ -956,7 +1157,7 @@ pub(super) fn layout(window: HWND, unlocked: bool, busy: bool) {
         ),
         (
             PROTECTED_RESTORE,
-            page == RECOVERY || page == HOME && unlocked,
+            page == RECOVERY || page == HOME && unlocked && !step,
         ),
         (LANGUAGE, settings),
         (THEME, settings),
@@ -968,10 +1169,7 @@ pub(super) fn layout(window: HWND, unlocked: bool, busy: bool) {
         ),
         (SPIKE, settings),
         (DASHBOARD_MORE, settings),
-        (
-            SETUP,
-            settings || page == HOME && ENROLLMENT_NEEDED.get() && !unlocked,
-        ),
+        (SETUP, step && (settings || page == HOME)),
     ] {
         // SAFETY: IDs refer to children created by the desktop on this thread.
         unsafe {
@@ -1088,7 +1286,7 @@ pub(super) fn tick(window: HWND) {
             || read_id(window, VAULT_FIELD) != Some(vault.0)
         {
             refresh(window);
-        } else {
+        } else if PAGE.get() != HOME || NEXT.with_borrow(Option::is_none) {
             set_label(window, HEALTH, &message);
         }
     }
@@ -1099,28 +1297,6 @@ pub(super) fn tick(window: HWND) {
     {
         refresh(window);
     }
-    if GUIDE.get() == Some(Guide::Unlock) && unlocked {
-        GUIDE.set(Some(Guide::Lock));
-        navigate(window, FOLDERS);
-    }
-    if GUIDE.get() == Some(Guide::Backup)
-        && !REQUEST.with_borrow(Option::is_some)
-        && matches!(
-            dashboard_session_state(window),
-            Some(vault_protocol::broker::protected_session::State::Locked)
-        )
-    {
-        GUIDE.set(Some(Guide::Check));
-        navigate(window, BACKUPS);
-        continue_with(
-            window,
-            DASHBOARD_BACKUP,
-            tr(
-                "5 / 5   Choose backup folders on separate drives, then choose Back up.",
-                "5 / 5   Elige destinos en unidades distintas y crea tu respaldo.",
-            ),
-        );
-    }
     if let Some(
         vault_protocol::broker::protected_session::State::Locked
         | vault_protocol::broker::protected_session::State::Unlocked { .. },
@@ -1128,9 +1304,6 @@ pub(super) fn tick(window: HWND) {
         && PREVIOUS.replace(Some(unlocked)) == Some(true)
         && !unlocked
     {
-        if GUIDE.get() == Some(Guide::Lock) {
-            GUIDE.set(Some(Guide::Backup));
-        }
         tray(
             window,
             NIM_MODIFY,

@@ -264,7 +264,7 @@ fn guide(handoff: bool) -> Result<(), String> {
             tr("This build requires WinFsp to be installed first.", "Esta versión requiere que WinFsp ya esté instalado.")
         },
         &[
-            (100, tr("Protect a folder\nHave your YubiKey, a recovery USB drive and a different drive for the recovery package ready.", "Proteger una carpeta\nPrepara tu YubiKey, una memoria USB de recuperación y otra unidad para el paquete de recuperación.").into()),
+            (100, tr("Protect a folder\nYou need a Security Key NFC by Yubico (other models do not work here yet) and a USB drive for recovery.", "Proteger una carpeta\nNecesitas una Security Key NFC de Yubico (otros modelos aún no funcionan aquí) y una memoria USB para recuperación.").into()),
             (101, tr("Restore a backup\nOn a clean PC, connect your recovery drives and locate the dated backup.", "Restaurar un respaldo\nEn un equipo limpio, conecta las unidades de recuperación y localiza el respaldo con fecha.").into()),
         ],
     )? {
@@ -353,12 +353,12 @@ fn guide(handoff: bool) -> Result<(), String> {
                 } else {
                     match (restore, i) {
                         (false, 1) => tr(
-                            "Select the drive itself, for example E:\\",
-                            "Elige la unidad, por ejemplo E:\\",
+                            "Gets you back in if you lose your security key. Choose the drive itself, for example E:\\",
+                            "Te devuelve el acceso si pierdes tu llave. Elige la unidad, por ejemplo E:\\",
                         ),
                         (false, 2) => tr(
-                            "Use a different drive from the recovery USB.",
-                            "Usa una unidad distinta de la USB de recuperación.",
+                            "The other half of your recovery. Any folder on a different drive, best on a second USB.",
+                            "La otra mitad de tu recuperación. Cualquier carpeta en otra unidad, de preferencia una segunda USB.",
                         ),
                         _ => tr("Choose a local folder", "Elige una carpeta local"),
                     }
@@ -384,8 +384,8 @@ fn guide(handoff: bool) -> Result<(), String> {
             )
         } else {
             tr(
-                "Setup creates the recovery files for you. Keep both sets and store the USB separately. At first unlock, review allowed apps before approving encryption and removal of verified originals.",
-                "Mexasafe crea los archivos de recuperación. Conserva ambos juegos y guarda la USB aparte. Al desbloquear, revisa los programas antes de aprobar el cifrado y la eliminación de los originales verificados.",
+                "Nothing in your folder changes yet. Mexasafe opens after this and shows the next step until the folder is protected. Without your security key, you need both recovery locations to open your files, so keep them apart.",
+                "Tu carpeta no cambia todavía. Después se abre Mexasafe y muestra el siguiente paso hasta proteger la carpeta. Sin tu llave, necesitas ambas ubicaciones de recuperación para abrir tus archivos: guárdalas por separado.",
             )
         };
         let action = page(
@@ -577,6 +577,13 @@ fn guide(handoff: bool) -> Result<(), String> {
             args.drain(1..3);
         }
     }
+    println!(
+        "{}",
+        tr(
+            "Installing. This can take several minutes. Keep this window open.",
+            "Instalando. Puede tardar varios minutos. No cierres esta ventana.",
+        )
+    );
     super::run(&args)?;
     if handoff {
         HANDOFF.set(Some(20 + i32::from(spanish) + 2 * i32::from(restore)));
@@ -589,8 +596,8 @@ fn guide(handoff: bool) -> Result<(), String> {
         )
     } else {
         tr(
-            "Installation complete. Protection starts after approval.\n\nOpen Mexasafe from Start. Choose Set up key, enroll your key and use Settings → Set up folder. Unlock to approve the folder. Lock, choose Backups, select your destinations, then back up and check the newest copy.",
-            "Instalación completa. Abre Mexasafe desde Inicio. Registra tu llave, configura la carpeta en Ajustes y desbloquea para aprobar la protección. Bloquea y elige Respaldos para guardar y verificar la primera copia.",
+            "Mexasafe is installed, but your folder is not protected yet.\n\nOpen Mexasafe from Start. Home shows the next step until everything is done.",
+            "Mexasafe está instalado, pero tu carpeta aún no está protegida.\n\nAbre Mexasafe desde Inicio. La pantalla Inicio muestra el siguiente paso hasta terminar.",
         )
     };
     prompt(next, MB_ICONINFORMATION);

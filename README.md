@@ -54,12 +54,44 @@ different signer, also pass `--installed-signer-sha256 <old signer>`.
 
 ## Set up and restore
 
-Open the installer without arguments to use the guided setup, in English or
-Spanish. Choose a folder to protect or restore from an existing backup. Put
-the recovery key on a removable drive and the recovery package on another
-drive. A test-signed installer also asks for the `SignerSha256` value from the
-release page. A restore brings back every protected folder in the backup. If setup or
-a restore is interrupted, run it again and it starts over.
+You need a [Security Key NFC by Yubico](https://www.yubico.com/product/security-key-nfc-by-yubico/)
+(guided setup accepts only this model for now), a USB drive formatted as NTFS,
+and a second place for the other half of your recovery, best another USB drive.
+
+1. **Install.** Open the installer, choose **Protect a folder** and pick the
+   folder and the two recovery locations. A test-signed installer also asks for
+   the `SignerSha256` value from the release page. Mexasafe then opens by itself.
+2. **Follow Home.** Home always shows the next step and one button for it, also
+   after you close the app or restart the PC:
+
+   | Step | What you do | What happens |
+   |---|---|---|
+   | 1 | **Set up my key** | Windows asks for your PIN, a touch, and administrator approval |
+   | 2 | **Use my recovery files** | Mexasafe checks that they can open the vault |
+   | 3 | **Protect this folder** | Each file is encrypted and checked, then the readable original is removed |
+   | 4 | **Lock, then back up** | You pick a USB drive or sync folder for the copies |
+
+   Until step 3 is done, Home shows the folder as **NOT protected yet**.
+3. **Every day.** Choose **Unlock**, touch your key and work in the folder as
+   usual. It locks when you choose **Lock now**, unplug the key or stop using
+   the PC for 15 minutes.
+
+Only approved programs can open protected files: File Explorer, plus Word and
+Excel when they are installed. Any other program gets "access denied" until you
+add it in **Folders → Manage programs**.
+
+| I want to | Go to |
+|---|---|
+| Add or remove a folder or program | **Folders** |
+| Get back an earlier version of a file | Unlock, then **Recovery → Restore files or folder** |
+| Replace a lost security key | **Recovery → Lost key or recovery**, with both recovery files |
+| Change backup locations or check a copy | **Backups** |
+| Change the lock timer, language or keys | **Settings** |
+| Import single files or use request numbers | **Settings → Advanced options** |
+
+To restore on a new PC, open the installer there and choose **Restore a
+backup**. It brings back every protected folder in the backup. If setup or a
+restore is interrupted, run it again and it starts over.
 
 Lock every protected folder before making a backup. After a restore, approve
 your programs again.
