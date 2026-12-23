@@ -115,6 +115,7 @@ const IMAGE_LOAD_MITIGATIONS: u64 = (1 << 52) | (1 << 56) | (1 << 60);
 // WinBase.h defines these in the first process creation mitigation DWORD64.
 const PROHIBIT_DYNAMIC_CODE: u64 = 1 << 36;
 const BLOCK_NON_MICROSOFT_BINARIES: u64 = 1 << 44;
+const DISABLE_EXTENSION_POINTS: u64 = 1 << 32;
 // WinNT.h exposes the effective mitigation settings as the first three Flags bits.
 const REQUIRED_IMAGE_LOAD_FLAGS: u32 = 0b111;
 const NO_CHILD_PROCESS_CREATION: u32 = 1 << 0;
@@ -1326,6 +1327,11 @@ impl SuspendedProcess {
         }
         if policy.code.requires_microsoft_signatures() {
             mitigation |= BLOCK_NON_MICROSOFT_BINARIES;
+        }
+        if policy.windows_system_environment {
+            // Approval windows: a window hook of the user's other programs
+            // would otherwise load their code here (ADR 0824).
+            mitigation |= DISABLE_EXTENSION_POINTS;
         }
         let capabilities = SECURITY_CAPABILITIES {
             AppContainerSid: container.as_ref().map_or(null_mut(), |sid| sid.0),

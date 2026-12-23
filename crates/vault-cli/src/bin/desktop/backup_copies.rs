@@ -707,11 +707,14 @@ fn copy_digest(vault: VaultId, folder: &Path, name: &str) -> Option<String> {
     .then_some(digest)
 }
 
-fn excess(mut names: Vec<String>) -> Vec<String> {
+/// The copies to delete. `keep` names the newest one and the last one that
+/// passed a restore check: later copies can carry damage that no one has seen.
+fn excess(mut names: Vec<String>, keep: &[&str]) -> Vec<String> {
     names.retain(|name| copy_name_valid(name));
     names.sort();
     let extra = names.len().saturating_sub(KEPT);
     names.truncate(extra);
+    names.retain(|name| !keep.contains(&name.as_str()));
     names
 }
 
@@ -758,9 +761,11 @@ fn prune(vault: VaultId, folder: &Path, latest: &str) {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| copy_digest(vault, folder, name).is_some())
         .collect();
-    for name in excess(names) {
+    let checked = recorded(vault, "checked").unwrap_or_default();
+    let checked = checked.lines().next().unwrap_or_default();
+    for name in excess(names, &[latest, checked]) {
         // ponytail: a failed delete keeps an extra copy; the next run retries.
-        if name != latest && remove_sealed_copy(vault, folder, &name).is_some() {
+        if remove_sealed_copy(vault, folder, &name).is_some() {
             let _ = fs::remove_file(folder.join(format!("{name}.sha256")));
         }
     }
@@ -961,13 +966,13 @@ mod tests {
             .collect();
         names.push("Taxes".into());
         names.reverse();
-        assert_eq!(
-            excess(names),
-            [
-                copy_name([2026, 12, 11, 0, 0, 0]),
-                copy_name([2026, 12, 11, 1, 0, 0])
-            ]
-        );
+        let old = [
+            copy_name([2026, 12, 11, 0, 0, 0]),
+            copy_name([2026, 12, 11, 1, 0, 0]),
+        ];
+        assert_eq!(excess(names.clone(), &[""]), old);
+        // The last copy proven to restore outlives ten newer ones.
+        assert_eq!(excess(names, &["", &old[0]]), old[1..]);
     }
 
     #[test]

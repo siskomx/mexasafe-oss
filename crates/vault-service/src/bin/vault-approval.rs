@@ -10,6 +10,10 @@ use zeroize::Zeroizing;
 #[allow(unsafe_code)]
 #[path = "approval/document_dialog.rs"]
 mod document_dialog;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[path = "approval/genuine.rs"]
+mod genuine;
 
 #[cfg(windows)]
 fn main() -> ExitCode {
@@ -574,7 +578,7 @@ fn share_text(scope: vault_protocol::prompt::share::Scope<'_>) -> String {
 #[allow(unsafe_code)]
 mod native {
     use std::{
-        cell::Cell,
+        cell::{Cell, RefCell},
         mem::size_of,
         num::NonZeroUsize,
         ptr::null_mut,
@@ -609,16 +613,18 @@ mod native {
         UI::{
             Controls::{
                 TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_ERROR_ICON,
-                TDCBF_CANCEL_BUTTON, TDE_CONTENT, TDE_MAIN_INSTRUCTION,
+                TDCBF_CANCEL_BUTTON, TDE_CONTENT, TDE_FOOTER, TDE_MAIN_INSTRUCTION,
                 TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_SHOW_PROGRESS_BAR,
                 TDM_CLICK_BUTTON, TDM_ENABLE_BUTTON, TDM_SET_ELEMENT_TEXT,
                 TDM_SET_MARQUEE_PROGRESS_BAR, TDM_SET_PROGRESS_BAR_MARQUEE, TDN_BUTTON_CLICKED,
                 TDN_CREATED, TDN_TIMER, TaskDialogIndirect,
             },
-            WindowsAndMessaging::{IDCANCEL, SendMessageW},
+            WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, IDCANCEL, SendMessageW},
         },
     };
     use windows_sys::core::HRESULT;
+
+    use super::genuine::{self, View};
     use zeroize::Zeroizing;
 
     const CONNECT_WAIT: Duration = Duration::from_secs(5);
@@ -626,6 +632,7 @@ mod native {
     const PREVIOUS_FILES: i32 = 101;
     const NEXT_FILES: i32 = 102;
     const CHANGE_APPLICATION: i32 = 103;
+    const IN_VIEW: &str = "Approve only a change that you started.";
 
     pub fn run() -> Result<(), ()> {
         let _com = ApprovalCom::initialize()?;
@@ -650,6 +657,7 @@ mod native {
                     &request,
                     ("Mexasafe approval", "Resume protected checkpoint", "Verify and resume"),
                     super::scope_text(offer.scope),
+                    false,
                 )
             }
             PromptExchange::SharedView(client, offer) => present_shared_view(client, offer),
@@ -673,7 +681,7 @@ mod native {
                 present_assertion_with_action(client, offer.binding.session, scope.verify_for_ms, &request,
                     ("Mexasafe · Add to local vault", "Import this file copy?", "Verify and import copy"),
                     format!("{}\n{} bytes\n\nDestination reference  {}\nUser  {}\n\nThe source file stays outside vault protection.",
-                        scope.document_label, scope.length, scope.vault_label, scope.user_label),
+                        scope.document_label, scope.length, scope.vault_label, scope.user_label), true,
                 )
             }
             PromptExchange::CreateFile(client, offer) => {
@@ -682,7 +690,7 @@ mod native {
                 present_assertion_with_action(client, offer.binding.session, scope.verify_for_ms, &request,
                     ("Mexasafe · Add to local vault", "Create this protected file?", "Verify and create"),
                     format!("{}\n\nDestination reference  {}\nUser  {}\n\nThe vault will create an empty file.",
-                        scope.document_label, scope.vault_label, scope.user_label),
+                        scope.document_label, scope.vault_label, scope.user_label), true,
                 )
             }
             PromptExchange::CreateFolder(client, offer) => {
@@ -841,6 +849,7 @@ mod native {
                 offer: &offer,
                 page: Cell::new(0),
             }),
+            view: (!offer.app_access).then(View::new),
         };
         let (capture, action) = dialog.run_with_button(
             "Mexasafe folder approval",
@@ -890,6 +899,7 @@ mod native {
             enrollment: false,
             document_details: None,
             folder: None,
+            view: Some(View::new()),
         };
         let capture = dialog.run_review(
             |ended, verify| super::document_dialog::show_export(offer.scope, ended, verify),
@@ -936,6 +946,7 @@ mod native {
             &request,
             ("Mexasafe application handoff", heading, action),
             super::handoff_text(offer.scope),
+            true,
         )
     }
 
@@ -971,6 +982,7 @@ mod native {
             &request,
             ("Mexasafe · Shared file", heading, action),
             review,
+            true,
         )
     }
 
@@ -1106,6 +1118,11 @@ mod native {
             &request,
             action,
             super::document_change_text(offer.scope),
+            // Allowing the usual programs is part of each unlock.
+            !matches!(
+                offer.scope.action,
+                Action::ApproveProtectedPrograms { convert: false, .. }
+            ),
         )
     }
 
@@ -1172,6 +1189,7 @@ mod native {
             } else {
                 super::migration_text(offer.scope)
             },
+            true,
         )
     }
 
@@ -1200,6 +1218,7 @@ mod native {
                 enrollment: false,
                 document_details: None,
                 folder: None,
+                view: Some(View::new()),
             };
             let capture = dialog.run_review(
                 |ended, verify| {
@@ -1262,6 +1281,7 @@ mod native {
             request,
             (title, heading, "Continue with hardware key"),
             text,
+            true,
         )
     }
 
@@ -1272,6 +1292,7 @@ mod native {
         request: &AssertionRequest,
         (title, heading, button): (&str, &str, &str),
         text: String,
+        protects: bool,
     ) -> Result<(), ()> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(verify_for_ms));
         let cancellation = RemoteCancellation::from_launch_workspace(session).map_err(|_| ())?;
@@ -1279,10 +1300,10 @@ mod native {
         let capture = capture_dialog(
             &cancellation,
             deadline,
-            title,
-            heading,
+            (title, heading),
             &text,
             button,
+            protects,
             |owner, remaining| {
                 request_relayed_usb_assertion(owner, request, remaining, &cancellation).ok()
             },
@@ -1344,6 +1365,7 @@ mod native {
             enrollment: false,
             document_details: (!renewal).then_some(details.as_str()),
             folder: None,
+            view: None,
         };
         let title = if renewal {
             "Mexasafe"
@@ -1423,10 +1445,10 @@ mod native {
             || capture_dialog(
                 &cancellation,
                 deadline,
-                "Mexasafe · Lost-key recovery",
-                "Authorize key replacement",
+                ("Mexasafe · Lost-key recovery", "Authorize key replacement"),
                 &Zeroizing::new(super::replacement_review_text(offer)),
                 "Continue to replacement",
+                true,
                 |_, _| Some(()),
             )?
             .is_some();
@@ -1498,6 +1520,7 @@ mod native {
             enrollment: true,
             document_details: None,
             folder: None,
+            view: Some(View::new()),
         };
         let result = dialog.run(TITLE, heading, text, action)?;
         let diagnostic;
@@ -1537,10 +1560,10 @@ mod native {
     fn capture_dialog<T>(
         cancellation: &RemoteCancellation,
         deadline: Instant,
-        title: &str,
-        heading: &str,
+        (title, heading): (&str, &str),
         text: &str,
         button: &str,
+        protects: bool,
         capture: impl Fn(NonZeroUsize, Duration) -> Option<T>,
     ) -> Result<Option<T>, ()> {
         let dialog = Dialog {
@@ -1553,8 +1576,14 @@ mod native {
             enrollment: false,
             document_details: None,
             folder: None,
+            view: protects.then(View::new),
         };
         dialog.run(title, heading, text, button)
+    }
+
+    thread_local! {
+        /// The label of the button that approves in the dialog being shown.
+        static APPROVE: RefCell<String> = const { RefCell::new(String::new()) };
     }
 
     struct Dialog<'a, T> {
@@ -1567,6 +1596,8 @@ mod native {
         enrollment: bool,
         document_details: Option<&'a str>,
         folder: Option<FolderReview<'a>>,
+        /// Set except for a routine unlock or document session.
+        view: Option<View>,
     }
 
     struct FolderReview<'a> {
@@ -1677,6 +1708,7 @@ mod native {
             if self.ended() {
                 return Err(());
             }
+            APPROVE.set(button.to_owned());
             let action = self.show(title, heading, text, button)?;
             if self.ended() {
                 return Err(());
@@ -1711,6 +1743,7 @@ mod native {
             let reveal = wide("Show request IDs");
             let hide = wide("Hide request IDs");
             let key_notice = wide("Keep your security key connected while using the app.");
+            let in_view = wide(IN_VIEW);
             let label = wide(button);
             let verify = wide("Verify and continue");
             let lock = wide("Lock now");
@@ -1796,6 +1829,8 @@ mod native {
                 },
                 pszFooter: if details.is_some() {
                     key_notice.as_ptr()
+                } else if self.view.is_some() && !button.is_empty() {
+                    in_view.as_ptr()
                 } else {
                     std::ptr::null()
                 },
@@ -1835,6 +1870,22 @@ mod native {
                 S_OK
             };
         }
+        if notification == TDN_CREATED as u32 {
+            APPROVE.with_borrow(|label| genuine::watch(window, label));
+        }
+        if let Some(view) = &state.view {
+            if notification == TDN_CREATED as u32 {
+                // Only another always-on-top window can then cover this one.
+                genuine::place(window, HWND_TOPMOST);
+                enable_continue(window, false);
+            } else if notification == TDN_TIMER as u32 {
+                let notice = view.check(window).unwrap_or_else(|| IN_VIEW.to_owned());
+                if view.changed(&notice) {
+                    set_footer(window, &notice);
+                }
+                enable_continue(window, view.clear(window));
+            }
+        }
         if notification == TDN_TIMER as u32 && state.ended() {
             // SAFETY: the callback's HWND refers to its live task dialog.
             unsafe { SendMessageW(window, TDM_CLICK_BUTTON as u32, IDCANCEL as usize, 0) };
@@ -1863,6 +1914,15 @@ mod native {
             && !state.ended()
             && let Some(owner) = NonZeroUsize::new(window.addr())
         {
+            if state.view.as_ref().is_some_and(|view| !view.clear(window))
+                || !genuine::pressed(window)
+            {
+                return S_FALSE;
+            }
+            if state.view.is_some() {
+                // The Windows Security prompt must be able to appear in front.
+                genuine::place(window, HWND_NOTOPMOST);
+            }
             state.capturing.set(true);
             if state.enrollment {
                 let heading = wide("Verify with your security key");
@@ -1891,6 +1951,31 @@ mod native {
             state.capturing.set(false);
         }
         S_OK
+    }
+
+    fn enable_continue(window: HWND, enabled: bool) {
+        // SAFETY: called only on the live task dialog's thread.
+        unsafe {
+            SendMessageW(
+                window,
+                TDM_ENABLE_BUTTON as u32,
+                CONTINUE as usize,
+                isize::from(enabled),
+            )
+        };
+    }
+
+    fn set_footer(window: HWND, text: &str) {
+        let text = wide(text);
+        // SAFETY: the dialog copies the terminated text during this message.
+        unsafe {
+            SendMessageW(
+                window,
+                TDM_SET_ELEMENT_TEXT as u32,
+                TDE_FOOTER as usize,
+                text.as_ptr() as isize,
+            )
+        };
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -1929,6 +2014,7 @@ mod native {
                 enrollment: true,
                 document_details: None,
                 folder: None,
+                view: None,
             };
             assert_eq!(dialog.run("Mexasafe hardware enrollment", "Enroll your security key", "Windows identity verified\nUser: Test owner\nVault: Local vault\n\nConnect an external security key.", "Verify and enroll"), Ok(Some(())));
             assert_eq!(
@@ -1940,6 +2026,90 @@ mod native {
                 ),
                 Ok(None)
             );
+        }
+
+        /// Run on a disposable desktop: other threads try to answer and cover
+        /// the dialog. With MEXASAFE_REAL_CLICK set, a person then approves it.
+        #[test]
+        #[ignore = "interactive; takes over the desktop"]
+        fn other_programs_cannot_approve_or_cover() {
+            use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+            use windows_sys::Win32::{
+                Foundation::RECT,
+                UI::WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowRect, MSG,
+                    PM_REMOVE, PeekMessageW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+                },
+            };
+            genuine::tests::restrict();
+            let captured = AtomicBool::new(false);
+            let real = std::env::var_os("MEXASAFE_REAL_CLICK").is_some();
+            let dialog = Dialog {
+                approval_ended: &|| false,
+                deadline: Instant::now() + Duration::from_secs(if real { 60 } else { 16 }),
+                capture: &|_, _| {
+                    captured.store(true, SeqCst);
+                    Some(())
+                },
+                capturing: Cell::new(false),
+                result: Cell::new(None),
+                renewal: false,
+                enrollment: false,
+                document_details: None,
+                folder: None,
+                view: Some(View::new()),
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_secs(3));
+                    let window = genuine::tests::dialog();
+                    // SAFETY: a plain window that this thread creates and destroys.
+                    unsafe {
+                        let mut bounds = RECT::default();
+                        GetWindowRect(window, &mut bounds);
+                        let class = wide("Static");
+                        let cover = CreateWindowExW(
+                            WS_EX_TOPMOST,
+                            class.as_ptr(),
+                            class.as_ptr(),
+                            WS_POPUP | WS_VISIBLE,
+                            bounds.left,
+                            bounds.top,
+                            200,
+                            200,
+                            null_mut(),
+                            null_mut(),
+                            null_mut(),
+                            std::ptr::null(),
+                        );
+                        assert!(!cover.is_null());
+                        let mut message = MSG::default();
+                        for _ in 0..20 {
+                            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                                DispatchMessageW(&message);
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        assert!(genuine::covering_any(window).is_some());
+                        DestroyWindow(cover);
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                    assert!(genuine::covering_any(window).is_none());
+                    genuine::tests::attack(
+                        "Approve program",
+                        (TDM_CLICK_BUTTON as u32, CONTINUE as usize),
+                        &captured,
+                    );
+                });
+                let result = dialog.run(
+                    "Approval fixture",
+                    "Add this allowed program?",
+                    "Synthetic program",
+                    "Approve program",
+                );
+                genuine::tests::log(format!("result {result:?}"));
+                assert_eq!(captured.load(SeqCst), real);
+            });
         }
     }
 }

@@ -19,13 +19,15 @@ use windows_sys::{
         },
         UI::{
             Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
-            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
             WindowsAndMessaging::*,
         },
     },
-    core::w,
+    core::{PCWSTR, w},
 };
 use zeroize::Zeroizing;
+
+use super::genuine::View;
 
 const VERIFY: i32 = 100;
 const REQUEST_IDS: i32 = 101;
@@ -54,6 +56,7 @@ struct Template {
 
 struct Review<'a> {
     purpose: Purpose,
+    view: Option<View>,
     heading: &'a str,
     button: &'a str,
     rows: Vec<(&'static str, Zeroizing<String>)>,
@@ -186,6 +189,8 @@ fn show_review(
     let height = 149 + rows.len() as i16 * 23 + extra_height;
     let review = Review {
         purpose,
+        // Opening a document is routine. Export and sharing are not.
+        view: matches!(purpose, Purpose::Export { .. } | Purpose::ReceiveShare).then(View::new),
         heading,
         button,
         rows,
@@ -239,6 +244,10 @@ unsafe extern "system" fn review_proc(
             } else if !build(window, review) || SetTimer(window, CHECK, 125, None) == 0 {
                 EndDialog(window, -1);
             } else {
+                super::genuine::watch(window, review.button);
+                if review.view.is_some() {
+                    super::genuine::place(window, HWND_TOPMOST);
+                }
                 SetFocus(GetDlgItem(window, IDCANCEL));
                 return 0;
             }
@@ -266,11 +275,35 @@ unsafe extern "system" fn review_proc(
                     GetSysColorBrush(COLOR_WINDOW) as isize
                 }
             }
+            // An owner-drawn button is never the default one, so Enter on it
+            // would press another button or none.
+            DM_GETDEFID if GetFocus() == GetDlgItem(window, VERIFY) => {
+                SetWindowLongPtrW(
+                    window,
+                    DWLP_MSGRESULT as i32,
+                    ((DC_HASDEFID << 16) | VERIFY as u32) as isize,
+                );
+                1
+            }
             WM_DRAWITEM if wparam == VERIFY as usize => {
                 draw_primary(&*(lparam as *const DRAWITEMSTRUCT), review.button)
             }
             WM_TIMER if wparam == CHECK && !review.busy.get() && (review.ended)() => {
                 EndDialog(window, IDCANCEL as isize);
+                1
+            }
+            WM_TIMER if wparam == CHECK && !review.busy.get() => {
+                if let Some(view) = &review.view {
+                    let notice = view.check(window).unwrap_or_default();
+                    if view.changed(&notice) {
+                        if notice.is_empty() {
+                            SetWindowTextW(window, title(review.purpose));
+                        } else {
+                            let notice: Vec<u16> = notice.encode_utf16().chain([0]).collect();
+                            SetWindowTextW(window, notice.as_ptr());
+                        }
+                    }
+                }
                 1
             }
             WM_COMMAND if !review.busy.get() => match wparam as u16 as i32 {
@@ -322,7 +355,15 @@ unsafe extern "system" fn review_proc(
                     );
                     1
                 }
-                VERIFY if !(review.ended)() => {
+                VERIFY
+                    if !(review.ended)()
+                        && review.view.as_ref().is_none_or(|view| view.clear(window))
+                        && super::genuine::pressed(window) =>
+                {
+                    if review.view.is_some() {
+                        // The Windows Security prompt must be able to appear in front.
+                        super::genuine::place(window, HWND_NOTOPMOST);
+                    }
                     if let Some(owner) = NonZeroUsize::new(window.addr()) {
                         review.busy.set(true);
                         for id in [VERIFY, IDCANCEL, REQUEST_IDS, CHANGE_APP] {
@@ -363,21 +404,22 @@ unsafe extern "system" fn review_proc(
     }
 }
 
+fn title(purpose: Purpose) -> PCWSTR {
+    match purpose {
+        Purpose::Open => w!("Mexasafe · Confirm access"),
+        Purpose::Renew => w!("Mexasafe · Verify session"),
+        Purpose::Export { .. } => w!("Mexasafe · File export"),
+        Purpose::ReceiveShare => w!("Mexasafe · Accept vault access"),
+    }
+}
+
 fn build(window: HWND, review: &Review<'_>) -> bool {
     // SAFETY: The dialog owns the created child controls. Window creation copies each terminated label.
     unsafe {
         let renewing = review.purpose == Purpose::Renew;
         let exporting = matches!(review.purpose, Purpose::Export { .. });
         let receiving = review.purpose == Purpose::ReceiveShare;
-        SetWindowTextW(
-            window,
-            match review.purpose {
-                Purpose::Open => w!("Mexasafe · Confirm access"),
-                Purpose::Renew => w!("Mexasafe · Verify session"),
-                Purpose::Export { .. } => w!("Mexasafe · File export"),
-                Purpose::ReceiveShare => w!("Mexasafe · Accept vault access"),
-            },
-        );
+        SetWindowTextW(window, title(review.purpose));
         let mut unit = RECT {
             bottom: 16,
             ..Default::default()
@@ -824,6 +866,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verified.get(), 1);
+    }
+
+    /// The same trial as `other_programs_cannot_approve_or_cover`.
+    #[test]
+    #[ignore = "interactive; takes over the desktop"]
+    fn other_programs_cannot_start_a_session() {
+        use super::super::genuine::tests::{attack, log, restrict};
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        restrict();
+        let verified = AtomicBool::new(false);
+        let real = std::env::var_os("MEXASAFE_REAL_CLICK").is_some();
+        let deadline = Instant::now() + Duration::from_secs(if real { 60 } else { 14 });
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_secs(3));
+                attack(
+                    "Confirm sample review",
+                    (WM_COMMAND, VERIFY as usize),
+                    &verified,
+                );
+            });
+            let result = show(
+                sample_scope(),
+                Some(VersionId([4; 16])),
+                if std::env::var_os("MEXASAFE_EXPORT").is_some() {
+                    Purpose::Export {
+                        verify_for_ms: 60_000,
+                    }
+                } else {
+                    Purpose::Open
+                },
+                "Start protected session",
+                "Confirm sample review",
+                &|| Instant::now() >= deadline,
+                &|_| verified.store(true, SeqCst),
+            );
+            log(format!("result {}", result.is_ok()));
+        });
+        assert_eq!(verified.load(SeqCst), real);
     }
 
     #[test]

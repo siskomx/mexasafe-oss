@@ -33,8 +33,6 @@ const KEEP_VERSIONS: usize = 10;
 
 /// Left free on the drive for journals and temporary encrypted copies.
 const DRIVE_RESERVE: u64 = 64 * 1024 * 1024;
-/// Start deleting history when the drive has less than this for saves.
-const DRIVE_LOW: u64 = 2 * 1024 * 1024 * 1024;
 
 const PASS: Duration = Duration::from_secs(5);
 /// Work this long, then leave the folder to apps for much longer.
@@ -186,13 +184,14 @@ impl MountedFolder {
             .map_err(DocumentError::Authority)
     }
 
-    /// What to free, or `None` while there is enough room.
+    /// What to free, or `None` while there is enough room. Only the vault's own
+    /// limits count: any program can fill the drive, and must not be able to
+    /// make the service delete history.
     fn shortage(&mut self) -> Result<Option<PruneGoal>, DocumentError> {
         let (_, store) = self.folder.mounted_store();
         let usage = store.store.quota_usage()?;
-        let drive = DRIVE_LOW.saturating_sub(drive_room(&store)?);
         let goal = PruneGoal {
-            object_bytes: excess(usage.objects).max(drive),
+            object_bytes: excess(usage.objects),
             manifest_bytes: excess(usage.manifests),
         };
         Ok((goal.object_bytes != 0 || goal.manifest_bytes != 0).then_some(goal))

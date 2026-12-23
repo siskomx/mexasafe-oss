@@ -398,6 +398,14 @@ fn run(_: &[String]) -> Result<(), String> {
 }
 
 fn main() {
+    // Setup runs elevated, often from Downloads, where any program can plant
+    // a DLL. The linker flag covers only setup's own imports; this covers what
+    // Windows components load later.
+    #[cfg(windows)]
+    if let Err(error) = win::use_system_libraries_only() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     if args.is_empty() || args[0] == "wizard" {

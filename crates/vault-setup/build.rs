@@ -15,7 +15,7 @@ fn main() {
         std::fs::copy(source, &manifest).expect("copy the Common Controls manifest");
         println!("cargo:rerun-if-changed={source}");
         // Setup runs elevated from the download folder. Load its imported DLLs
-        // from System32 only, never from beside the program.
+        // from System32 only. `main` does the same for libraries loaded later.
         println!("cargo:rustc-link-arg-bin=mexasafe-setup=/DEPENDENTLOADFLAG:0x800");
         println!("cargo:rustc-link-arg-bin=mexasafe-setup=/MANIFEST:EMBED");
         println!(

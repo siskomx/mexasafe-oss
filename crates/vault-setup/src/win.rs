@@ -10,6 +10,50 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
+
+/// Never search the program folder, the current folder or PATH for a DLL.
+pub fn use_system_libraries_only() -> Result<()> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // SAFETY: the call takes only a documented flag.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+        return Err(format!(
+            "Could not restrict where Windows loads libraries from: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_library_planted_beside_setup_is_not_loaded() {
+    use windows_sys::Win32::{Foundation::FreeLibrary, System::LibraryLoader::LoadLibraryW};
+
+    let name = format!("mexasafe-planted-{}.dll", std::process::id());
+    let planted = std::env::current_exe().unwrap().with_file_name(&name);
+    std::fs::copy(
+        format!(
+            "{}\\System32\\cabinet.dll",
+            system_windows_directory().unwrap()
+        ),
+        &planted,
+    )
+    .unwrap();
+    let load = || {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the name is terminated and a loaded module is released once.
+        unsafe {
+            let module = LoadLibraryW(name.as_ptr());
+            !module.is_null() && FreeLibrary(module) != 0
+        }
+    };
+    let before = load();
+    use_system_libraries_only().unwrap();
+    let after = load();
+    std::fs::remove_file(planted).unwrap();
+    assert!(before && !after);
+}
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows_sys::Win32::{
     Foundation::{

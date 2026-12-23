@@ -177,6 +177,25 @@ impl<'a> Publication<'a> {
         })
     }
 
+    /// Settle what an interrupted backup left before making a new one. A fixed
+    /// destination has one place for the archive, so that run is finished and
+    /// returned. A rotating root drops it instead: a stale copy must not stand
+    /// in for a new backup, and a damaged one must not block every later one.
+    pub(super) fn settle_interrupted(
+        &self,
+        resume: impl FnOnce(&Self) -> io::Result<Option<[u8; 16]>>,
+    ) -> io::Result<Option<[u8; 16]>> {
+        if !self.policy.rotating {
+            return resume(self);
+        }
+        match fs::remove_file(self.receipt_state()?.0.join(&self.pending_name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        self.discard_abandoned()?;
+        Ok(None)
+    }
+
     /// `verify` authenticates every component against the durable checkpoint.
     pub(super) fn resume_with(
         &self,
@@ -261,21 +280,28 @@ impl<'a> Publication<'a> {
         ))
     }
 
-    /// Remove copies that an interruption left without a pending record. Call
-    /// only when `resume` found nothing: no run can use them any more.
-    pub(super) fn discard_abandoned(&self) -> io::Result<()> {
+    /// Remove copies without a pending record or a receipt: no run can use them
+    /// any more.
+    fn discard_abandoned(&self) -> io::Result<()> {
         const STAGE_PREFIX: &str = "backup-stage-";
-        if !self.policy.rotating {
-            return Ok(());
-        }
         for entry in fs::read_dir(&self.policy.destination)? {
             let entry = entry?;
             let kind = entry.file_type()?;
+            let named = |name: &str, prefix: &str| {
+                name.len() == prefix.len() + 32 && name.starts_with(prefix)
+            };
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
             if kind.is_dir()
                 && !kind.is_symlink()
-                && entry.file_name().to_str().is_some_and(|name| {
-                    name.len() == STAGE_PREFIX.len() + 32 && name.starts_with(STAGE_PREFIX)
-                })
+                && (named(&name, STAGE_PREFIX)
+                    || named(&name, ARCHIVE_PREFIX)
+                        && !self
+                            .policy
+                            .destination
+                            .join(format!("{name}.sha256"))
+                            .try_exists()?)
             {
                 fs::remove_dir_all(entry.path())?;
             }

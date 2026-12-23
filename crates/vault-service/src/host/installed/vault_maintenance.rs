@@ -236,8 +236,9 @@ pub(in crate::host) fn backup_vault(vault: VaultId) -> io::Result<[u8; 16]> {
         keys.get(&(scope.collection, scope.key_id))
             .map(UnlockedPackage::recipient_key)
     };
-    if let Some(run) = publication.resume(custodian.recipient_key(), recovery_key)? {
-        publication.prune(BACKUP_RUNS_KEPT, run)?;
+    if let Some(run) =
+        publication.settle_interrupted(|run| run.resume(custodian.recipient_key(), recovery_key))?
+    {
         return Ok(run);
     }
     let mut nonce = [0; 16];
@@ -312,8 +313,7 @@ fn backup_sealed(
     owner: &str,
 ) -> io::Result<[u8; 16]> {
     let verify = |source: &Path, checkpoint| ledger.verify_sealed_backup(source, seal, checkpoint);
-    if let Some(run) = publication.resume_with(verify)? {
-        publication.prune(BACKUP_RUNS_KEPT, run)?;
+    if let Some(run) = publication.settle_interrupted(|run| run.resume_with(verify))? {
         return Ok(run);
     }
     let scopes = ledger
@@ -335,7 +335,6 @@ fn backup_sealed(
         sources.push((directory, Store::open(path, scope).map_err(store_error)?));
     }
     let stores: Vec<_> = sources.iter().map(|(_, store)| store).collect();
-    publication.discard_abandoned()?;
     // A copy that fills the drive would also stop saves in open folders.
     let mut needed = 256 * 1024 * 1024;
     for (_, store) in &sources {
@@ -734,8 +733,38 @@ mod tests {
         // A copy that an interruption left without a pending record goes first.
         let abandoned = publication.stage_path([9; 16]).unwrap();
         drop(create_service_directory(&abandoned, &owner).unwrap());
-        let run = backup_sealed(&ledger, &publication, &BTreeMap::new(), &seal, &owner).unwrap();
+        backup_sealed(&ledger, &publication, &BTreeMap::new(), &seal, &owner).unwrap();
         assert!(!abandoned.exists());
+        // An interrupted run is replaced, whether it is only old, damaged, or
+        // published without its receipt.
+        for (step, damaged, published) in [
+            (1, false, false),
+            (2, true, false),
+            (3, false, true),
+            (4, true, true),
+        ] {
+            let stale = [0x20 + step; 16];
+            let stage = publication.stage_path(stale).unwrap();
+            drop(create_service_directory(&stage, &owner).unwrap());
+            let mut source = stage.join("payload");
+            let checkpoint = ledger.backup_vault_sealed(&source, &seal, &[]).unwrap();
+            publication.record(stale, checkpoint).unwrap();
+            if published {
+                let archive = publication.outputs(stale).0;
+                fs::rename(&source, &archive).unwrap();
+                source = archive;
+            }
+            if damaged {
+                fs::write(source.join("ledger").join("enrollment.db"), b"damaged").unwrap();
+            }
+            let fresh =
+                backup_sealed(&ledger, &publication, &BTreeMap::new(), &seal, &owner).unwrap();
+            assert_ne!(fresh, stale);
+            assert!(!stage.exists() && !publication.outputs(stale).0.exists());
+            let (archive, receipt) = publication.outputs(fresh);
+            assert!(archive.is_dir() && receipt.is_file());
+        }
+        let run = backup_sealed(&ledger, &publication, &BTreeMap::new(), &seal, &owner).unwrap();
         // The run just made survives even as the only one kept.
         publication.prune(1, run).unwrap();
         assert!(!publication.outputs(runs[2]).0.exists());
