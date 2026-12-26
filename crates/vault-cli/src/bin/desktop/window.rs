@@ -267,7 +267,7 @@ fn release_menu() -> [(u16, *const u16); 4] {
 }
 /// Everything else, kept reachable under Manage vault → More. An ID of 0
 /// draws a separator between related groups.
-fn more_menu() -> [(u16, *const u16); 24] {
+fn more_menu() -> [(u16, *const u16); 5] {
     [
         (
             MANAGE_VAULT,
@@ -277,6 +277,24 @@ fn more_menu() -> [(u16, *const u16); 24] {
             CHOOSE_VAULT,
             localized_wide!("Choose &vault…", "Elegir &bóveda…"),
         ),
+        (
+            VAULT_ACTIVITY_BUTTON,
+            localized_wide!("Vault activit&y…", "Actividad de la b&óveda…"),
+        ),
+        (
+            UPDATE_DETAILS_MENU,
+            localized_wide!("Release update detail&s…", "Detalles de la actuali&zación…"),
+        ),
+        (
+            ADVANCED_VAULT_OPTIONS,
+            localized_wide!("Ad&vanced options…", "Opcione&s avanzadas…"),
+        ),
+    ]
+}
+/// The earlier file-by-file vault. It works on copies, so it stays apart from
+/// protected folders, under More → Single files (older).
+fn single_file_menu() -> [(u16, *const u16); 18] {
+    [
         (
             BROWSE_BUTTON,
             localized_wide!("&Refresh files", "&Actualizar archivos"),
@@ -289,8 +307,8 @@ fn more_menu() -> [(u16, *const u16); 24] {
         (
             MIGRATION_MENU,
             localized_wide!(
-                "Protect an e&xisting folder…",
-                "Proteger una carpeta e&xistente…"
+                "Import a copy of an e&xisting folder…",
+                "Importar una copia de una carpeta e&xistente…"
             ),
         ),
         (
@@ -360,19 +378,6 @@ fn more_menu() -> [(u16, *const u16); 24] {
                 "Next allowed programs page",
                 "Página siguie&nte de programas permitidos"
             ),
-        ),
-        (0, null()),
-        (
-            VAULT_ACTIVITY_BUTTON,
-            localized_wide!("Vault activit&y…", "Actividad de la b&óveda…"),
-        ),
-        (
-            UPDATE_DETAILS_MENU,
-            localized_wide!("Release update detail&s…", "Detalles de la actuali&zación…"),
-        ),
-        (
-            ADVANCED_VAULT_OPTIONS,
-            localized_wide!("Ad&vanced options…", "Opcione&s avanzadas…"),
         ),
     ]
 }
@@ -994,6 +999,18 @@ pub(super) fn run(startup: Option<Startup>) -> ExitCode {
     if matches!(startup, Some(Startup::Demo)) {
         demo::prepare();
     }
+    if startup.is_none() {
+        // Mexasafe may still be running in the notification area.
+        // SAFETY: the class name is static, and showing a stale window does nothing.
+        unsafe {
+            let running = FindWindowW(w!("MexasafeDesktop"), null());
+            if !running.is_null() {
+                ShowWindow(running, SW_RESTORE);
+                SetForegroundWindow(running);
+                return ExitCode::SUCCESS;
+            }
+        }
+    }
     // SAFETY: the class descriptor and all string arguments outlive the
     // synchronous registration and window creation calls.
     unsafe {
@@ -1550,6 +1567,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND if home::dark() => home::background(window, wparam),
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT if home::dark() => home::color(wparam),
+        WM_CLOSE if home::keep_running(window) => 0,
         WM_DESTROY => {
             home::remove_tray(window);
             if let Some(page) = SERVICE_PAGE.with(|page| page.take()) {
@@ -1602,7 +1620,9 @@ fn attach_menu(window: HWND) -> bool {
         }
         let more = CreatePopupMenu();
         let sharing = CreatePopupMenu();
-        if more.is_null() || sharing.is_null() {
+        let single = CreatePopupMenu();
+        if more.is_null() || sharing.is_null() || single.is_null() {
+            DestroyMenu(single);
             DestroyMenu(sharing);
             DestroyMenu(more);
             DestroyMenu(files);
@@ -1614,9 +1634,12 @@ fn attach_menu(window: HWND) -> bool {
         let appended = release_menu()
             .iter()
             .all(|&(id, label)| AppendMenuW(files, MF_STRING, usize::from(id), label) != 0)
-            && more_menu().iter().all(|&(id, label)| {
+            && more_menu()
+                .iter()
+                .all(|&(id, label)| AppendMenuW(more, MF_STRING, usize::from(id), label) != 0)
+            && single_file_menu().iter().all(|&(id, label)| {
                 let flags = if id == 0 { MF_SEPARATOR } else { MF_STRING };
-                AppendMenuW(more, flags, usize::from(id), label) != 0
+                AppendMenuW(single, flags, usize::from(id), label) != 0
             })
             && AppendMenuW(more, MF_SEPARATOR, 0, null()) != 0
             && sharing_database_menu()
@@ -1635,6 +1658,16 @@ fn attach_menu(window: HWND) -> bool {
             ) != 0
             && AppendMenuW(
                 more,
+                MF_POPUP,
+                single as usize,
+                if home::spanish() {
+                    w!("Archivos &individuales (anterior)")
+                } else {
+                    w!("S&ingle files (older)")
+                },
+            ) != 0
+            && AppendMenuW(
+                single,
                 MF_STRING | MF_GRAYED,
                 usize::from(WORKSPACE_HANDOFF_MENU),
                 localized_wide!(
@@ -8196,7 +8229,7 @@ fn vault_management_actions(
             actions.extend([
                 (
                     MIGRATION_MENU,
-                    localized_wide!("Protect an existing folder\nImport a folder and its files and subfolders.", "Proteger una carpeta existente\nImporta una carpeta con sus archivos y subcarpetas."),
+                    localized_wide!("Import a copy of an existing folder\nThe original folder stays readable and unprotected.", "Importar una copia de una carpeta existente\nLa carpeta original sigue legible y sin protección."),
                 ),
                 (
                     ADD_APPROVED_APP,
@@ -10860,8 +10893,8 @@ impl OpenMonitor {
                     Ok(OpenState::ConnectingApplication) => {
                         if matches!(self.subject, OpenSubject::ProtectedFolder(..)) {
                             home::tr(
-                                "Preparing the protected folder.",
-                                "Preparando la carpeta protegida.",
+                                "Opening your folder. The first time, Mexasafe encrypts every file, which can take a while. Do not turn off this PC or unplug the key.",
+                                "Abriendo tu carpeta. La primera vez, Mexasafe cifra cada archivo y puede tardar. No apagues el equipo ni desconectes la llave.",
                             )
                         } else {
                             home::tr(
@@ -11510,8 +11543,19 @@ fn set_controls(window: HWND, enabled: bool) {
 }
 
 fn status(window: HWND, message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_NAMECHANGE, OBJID_CLIENT};
     set_label(window, STATUS_LABEL, message);
     set_label(window, DASHBOARD_STATUS, message);
+    // Screen readers announce a changed name only when told about it.
+    // SAFETY: the label belongs to this live window.
+    unsafe {
+        windows_sys::Win32::UI::Accessibility::NotifyWinEvent(
+            EVENT_OBJECT_NAMECHANGE,
+            GetDlgItem(window, i32::from(DASHBOARD_STATUS)),
+            OBJID_CLIENT,
+            0,
+        );
+    }
 }
 
 /// Sets a read-only list and shows its vertical scroll bar only on overflow.
@@ -11861,6 +11905,7 @@ mod management_tests {
             release_menu()
                 .into_iter()
                 .chain(more_menu())
+                .chain(single_file_menu())
                 .chain(sharing_database_menu())
                 .chain(vault_management_actions(true, true, true, false))
                 .map(|(id, caption)| {
@@ -11939,16 +11984,21 @@ mod management_tests {
         let mut menu = release_menu()
             .iter()
             .chain(more_menu().iter())
+            .chain(single_file_menu().iter())
             .chain(sharing_database_menu().iter())
             .map(|&(id, _)| id)
             .filter(|&id| id != 0)
             .collect::<Vec<_>>();
-        let separators = more_menu().iter().filter(|&&(id, _)| id == 0).count();
+        let separators = single_file_menu()
+            .iter()
+            .filter(|&&(id, _)| id == 0)
+            .count();
         menu.sort_unstable();
         menu.dedup();
         assert_eq!(
             menu.len(),
-            release_menu().len() + more_menu().len() - separators + sharing_database_menu().len()
+            release_menu().len() + more_menu().len() + single_file_menu().len() - separators
+                + sharing_database_menu().len()
         );
         for parked in [
             SHARING_MENU,

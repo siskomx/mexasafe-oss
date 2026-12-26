@@ -591,16 +591,49 @@ fn apply(
             )?;
         }
         Edit::AddProgram { path, signer } => {
-            rows.push(format!(
-                "protected-folder-program\t{path}\t{}",
-                hex(&signer)
-            ));
+            set_program(rows, path, &signer);
         }
         Edit::RemoveProgram { path, signer } => {
             remove_row(rows, &["protected-folder-program", path, &hex(&signer)])?;
         }
     }
     Ok(())
+}
+
+/// Approving an updated program replaces its earlier signer. The policy allows
+/// one row for each path.
+fn set_program(rows: &mut Vec<String>, path: &str, signer: &[u8; 32]) {
+    rows.retain(|row| {
+        let mut fields = row.split('\t');
+        fields.next() != Some("protected-folder-program")
+            || !fields
+                .next()
+                .is_some_and(|known| known.eq_ignore_ascii_case(path))
+    });
+    rows.push(format!("protected-folder-program\t{path}\t{}", hex(signer)));
+}
+
+#[cfg(test)]
+#[test]
+fn approving_an_updated_program_replaces_only_its_own_signer() {
+    let mut rows = vec!["other\tC:\\Apps\\Word.exe".to_owned()];
+    set_program(&mut rows, r"C:\Apps\Word.exe", &[1; 32]);
+    set_program(&mut rows, r"C:\Apps\Excel.exe", &[1; 32]);
+    set_program(&mut rows, r"c:\apps\WORD.exe", &[2; 32]);
+    assert_eq!(
+        rows,
+        [
+            "other\tC:\\Apps\\Word.exe".to_owned(),
+            format!(
+                "protected-folder-program\tC:\\Apps\\Excel.exe\t{}",
+                "01".repeat(32)
+            ),
+            format!(
+                "protected-folder-program\tc:\\apps\\WORD.exe\t{}",
+                "02".repeat(32)
+            ),
+        ]
+    );
 }
 
 fn remove_row(rows: &mut Vec<String>, fields: &[&str]) -> io::Result<()> {

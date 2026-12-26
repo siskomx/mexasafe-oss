@@ -4,7 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vault_protocol::{RequestId, VaultId, broker::protected_session::State};
+use vault_protocol::{
+    RequestId, VaultId,
+    broker::protected_session::{ProgramName, State},
+};
 
 #[derive(Default)]
 pub(super) struct DashboardSession {
@@ -12,6 +15,7 @@ pub(super) struct DashboardSession {
     pub(super) burst: bool,
     pub(super) low_capacity: bool,
     pub(super) unsaved: bool,
+    pub(super) blocked: Option<(ProgramName, bool)>,
     pub(super) unavailable: bool,
     observed: Option<(State, Instant)>,
     last_request: Option<Instant>,
@@ -54,11 +58,18 @@ impl DashboardSession {
             self.unavailable = state.is_none();
             self.low_capacity = matches!(state, Some(State::LowCapacity { .. }));
             self.unsaved = matches!(state, Some(State::Unsaved { .. }));
+            self.blocked = match state {
+                Some(State::Blocked {
+                    program, updated, ..
+                }) => Some((program, updated)),
+                _ => None,
+            };
             self.burst = matches!(state, Some(State::BulkChange { .. }));
             self.observed = state.map(|state| {
                 let state = match state {
                     State::BulkChange { collection }
                     | State::LowCapacity { collection }
+                    | State::Blocked { collection, .. }
                     | State::Unsaved { collection } => State::Unlocked { collection },
                     other => other,
                 };

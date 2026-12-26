@@ -262,6 +262,19 @@ impl Runtime {
     }
 
     #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
+    pub(super) fn begin_folder_lock(&self, caller: ExecutionIdentity) -> Vec<SessionId> {
+        self.protected_mounts
+            .iter()
+            .filter(|(_, (mount, _))| mount.is_alive() && mount.belongs_to(caller))
+            .filter(|(_, (mount, _))| {
+                mount.begin_lock();
+                !mount.saves_finished()
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
     pub(super) fn unmount_for_release(
         &mut self,
         review: &crate::documents::endpoint::workspace::windows::winfsp::native::protected_mount::MountedStopReview,
@@ -857,13 +870,22 @@ impl Runtime {
         self.reap()?;
         #[cfg(all(feature = "winfsp-pilot", mexasafe_native_workspace))]
         for (&id, (mount, interactive)) in &self.protected_mounts {
-            if let Err(reason) = interactive.require_current() {
+            let reason = match interactive.require_current() {
+                // An idle folder can still be sealing the end of a long copy.
+                Err(reason @ RevokeReason::FolderIdle { .. }) if mount.is_alive() => {
+                    mount.begin_lock();
+                    mount.saves_finished().then_some(reason)
+                }
+                Err(reason) => Some(reason),
+                Ok(()) if !mount.is_alive() => Some(RevokeReason::WorkspaceUnavailable),
+                Ok(()) if mount.locking() && mount.saves_finished() => {
+                    Some(RevokeReason::UserLocked)
+                }
+                Ok(()) => None,
+            };
+            if let Some(reason) = reason {
                 self.authority
                     .revoke(id, reason)
-                    .map_err(Error::Authority)?;
-            } else if !mount.is_alive() {
-                self.authority
-                    .revoke(id, RevokeReason::WorkspaceUnavailable)
                     .map_err(Error::Authority)?;
             }
         }

@@ -231,67 +231,172 @@ fn export_identifiers(scope: vault_protocol::prompt::export::Scope<'_>) -> Strin
     )
 }
 
+/// The language chosen in the Mexasafe app. The setting changes only words, so
+/// a missing or damaged file just means English.
+#[cfg(windows)]
+fn spanish() -> bool {
+    std::env::var_os("LOCALAPPDATA")
+        .and_then(|folder| {
+            std::fs::read(std::path::Path::new(&folder).join(r"Mexasafe\desktop-options")).ok()
+        })
+        .is_some_and(|options| options.starts_with(&[1, 1]))
+}
+
+/// The heading and button for a protected-folder approval.
 #[cfg(any(windows, test))]
-fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_>) -> String {
-    use vault_protocol::prompt::document_change::{Action, ProtectedPolicyChange};
-    let versions = match scope.action {
-        Action::StopProtectingFolder { files, bytes, .. } => {
-            return format!(
-                "Folder  {}\nUser  {}\nVault ID  {:032x}\n\nFiles  {files}\nTotal size  {bytes} bytes\n\nThis returns readable, unprotected files at the original path. Mexasafe keeps the sealed history. Approval expires in {}.",
-                scope.application_label,
-                scope.user_label,
-                u128::from_be_bytes(scope.vault.0),
-                access_duration(scope.verify_for_ms),
-            );
-        }
+fn folder_change_action(
+    action: vault_protocol::prompt::document_change::Action,
+    spanish: bool,
+) -> Option<(&'static str, &'static str)> {
+    use vault_protocol::prompt::document_change::{Action, ProtectedPolicyChange as Change};
+    let (english, translated) = match action {
+        Action::EditProtectedPolicy { change, .. } => match change {
+            Change::AddFolder => (
+                ("Add this folder?", "Add folder"),
+                ("¿Agregar esta carpeta?", "Agregar carpeta"),
+            ),
+            Change::RemoveFolder => (
+                ("Remove this unused folder?", "Remove folder"),
+                ("¿Quitar esta carpeta sin usar?", "Quitar carpeta"),
+            ),
+            Change::AddProgram => (
+                (
+                    "Let this program open your protected files?",
+                    "Allow program",
+                ),
+                (
+                    "¿Permitir que este programa abra tus archivos protegidos?",
+                    "Permitir programa",
+                ),
+            ),
+            Change::RemoveProgram => (
+                ("Stop allowing this program?", "Remove program"),
+                ("¿Dejar de permitir este programa?", "Quitar programa"),
+            ),
+        },
+        Action::StopProtectingFolder { .. } => (
+            (
+                "Stop protecting this folder?",
+                "Return my files unprotected",
+            ),
+            (
+                "¿Dejar de proteger esta carpeta?",
+                "Devolver mis archivos sin protección",
+            ),
+        ),
+        Action::ApproveProtectedPrograms { convert: true, .. } => (
+            ("Protect this folder?", "Protect folder"),
+            ("¿Proteger esta carpeta?", "Proteger carpeta"),
+        ),
+        Action::ApproveProtectedPrograms { convert: false, .. } => (
+            ("Unlock this folder?", "Unlock"),
+            ("¿Desbloquear esta carpeta?", "Desbloquear"),
+        ),
+        _ => return None,
+    };
+    Some(if spanish { translated } else { english })
+}
+
+/// What a protected-folder approval does, and the identifiers behind it.
+#[cfg(any(windows, test))]
+fn folder_change_text(
+    scope: vault_protocol::prompt::document_change::Scope<'_>,
+    spanish: bool,
+) -> (String, String) {
+    use vault_protocol::prompt::document_change::{Action, ProtectedPolicyChange as Change};
+    let tr = |english: &'static str, translated: &'static str| {
+        if spanish { translated } else { english }
+    };
+    let path = scope.application_label;
+    let mut details = String::new();
+    let text = match scope.action {
+        Action::StopProtectingFolder { files, bytes, .. } => format!(
+            "{path}\n{files} {}, {bytes} bytes\n\n{}",
+            tr("files", "archivos"),
+            tr(
+                "Mexasafe puts readable files back in this folder. Ransomware and any other program can then change them. The encrypted history stays in Mexasafe.",
+                "Mexasafe vuelve a dejar archivos legibles en esta carpeta. Un ransomware o cualquier otro programa podrá modificarlos. El historial cifrado se queda en Mexasafe.",
+            ),
+        ),
         Action::EditProtectedPolicy { change, .. } => {
+            if matches!(change, Change::AddProgram | Change::RemoveProgram) {
+                details = format!("{path}\nSigner SHA-256  {}\n\n", scope.document_label);
+            }
             let summary = match change {
-                ProtectedPolicyChange::AddFolder => {
-                    "Register a protected folder. In-place conversion requires approval when you unlock it."
-                }
-                ProtectedPolicyChange::RemoveFolder => {
-                    "Remove an unused protected folder assignment. This does not export or delete vault history."
-                }
-                ProtectedPolicyChange::AddProgram => {
-                    "Allow this program to read and change files while a protected folder is unlocked."
-                }
-                ProtectedPolicyChange::RemoveProgram => {
-                    "Remove this program from the protected folder allow-list."
-                }
+                Change::AddFolder => tr(
+                    "This only adds the folder to the list. Its files are not protected until you choose Protect this folder.",
+                    "Esto solo agrega la carpeta a la lista. Sus archivos no estarán protegidos hasta que elijas Proteger esta carpeta.",
+                ),
+                Change::RemoveFolder => tr(
+                    "This takes the folder off the list. It does not delete files or history.",
+                    "Esto quita la carpeta de la lista. No borra archivos ni historial.",
+                ),
+                Change::AddProgram => tr(
+                    "It will be able to read, change and delete files while your folders are unlocked. Allow only a program that you installed and trust.",
+                    "Podrá leer, cambiar y borrar archivos mientras tus carpetas estén desbloqueadas. Permite solo un programa que instalaste y en el que confías.",
+                ),
+                Change::RemoveProgram => tr(
+                    "It will no longer be able to open files in your protected folders.",
+                    "Ya no podrá abrir archivos de tus carpetas protegidas.",
+                ),
             };
-            let signer = match change {
-                ProtectedPolicyChange::AddProgram | ProtectedPolicyChange::RemoveProgram => {
-                    format!("\nSigner SHA-256  {}", scope.document_label)
-                }
-                _ => String::new(),
-            };
-            return format!(
-                "Path  {}{signer}\nUser  {}\nVault ID  {:032x}\n\n{summary}\n\nApproval expires in {}.",
-                scope.application_label,
-                scope.user_label,
-                u128::from_be_bytes(scope.vault.0),
-                access_duration(scope.verify_for_ms),
-            );
+            format!("{path}\n\n{summary}")
         }
         Action::ApproveProtectedPrograms { convert, .. } => {
-            let mut review = String::new();
+            let mut names = Vec::new();
             let mut entries = scope.document_label.split('\n');
-            while let (Some(path), Some(signer)) = (entries.next(), entries.next()) {
-                review.push_str(&format!("{path}\nSigner SHA-256  {signer}\n\n"));
+            while let (Some(program), Some(signer)) = (entries.next(), entries.next()) {
+                names.push(program.rsplit('\\').next().unwrap_or(program));
+                details.push_str(&format!("{program}\nSigner SHA-256  {signer}\n\n"));
             }
             let conversion = if convert {
-                "First unlock: Mexasafe will encrypt and verify each file, then remove the readable originals. Afterward the files are here only while the folder is unlocked.\n\n"
+                tr(
+                    "Mexasafe will encrypt and verify each file, then remove the readable originals. Afterward the files are here only while the folder is unlocked. This can take a while: keep the PC on and the key connected.\n\n",
+                    "Mexasafe cifrará y verificará cada archivo y luego borrará los originales legibles. Después, los archivos solo estarán aquí mientras la carpeta esté desbloqueada. Puede tardar: no apagues el equipo ni desconectes la llave.\n\n",
+                )
             } else {
                 ""
             };
-            return format!(
-                "Folder  {}\nUser  {}\nVault ID  {:032x}\nProtected folder ID  {:032x}\n\n{conversion}{review}These programs can read and change files while the protected folder is unlocked. Approval expires in {}.",
-                scope.application_label,
-                scope.user_label,
-                u128::from_be_bytes(scope.vault.0),
-                u128::from_be_bytes(scope.resource.0),
-                access_duration(scope.verify_for_ms),
-            );
+            format!(
+                "{path}\n\n{conversion}{}\n{}\n\n{}",
+                tr(
+                    "Programs that can open and change its files:",
+                    "Programas que pueden abrir y cambiar sus archivos:",
+                ),
+                names.join("\n"),
+                tr(
+                    "Anything that takes over one of these programs can too, so lock the folder when you finish.",
+                    "Si algo toma el control de uno de estos programas, también podrá. Bloquea la carpeta al terminar.",
+                ),
+            )
+        }
+        _ => String::new(),
+    };
+    details.push_str(&format!(
+        "User  {}\nVault ID  {:032x}\nFolder ID  {:032x}",
+        scope.user_label,
+        u128::from_be_bytes(scope.vault.0),
+        u128::from_be_bytes(scope.resource.0),
+    ));
+    let expires = access_duration(scope.verify_for_ms);
+    (
+        format!(
+            "{text}\n\n{} {expires}.",
+            tr("This request expires in", "Esta solicitud vence en")
+        ),
+        details,
+    )
+}
+
+#[cfg(any(windows, test))]
+fn document_change_text(scope: vault_protocol::prompt::document_change::Scope<'_>) -> String {
+    use vault_protocol::prompt::document_change::Action;
+    let versions = match scope.action {
+        Action::StopProtectingFolder { .. }
+        | Action::EditProtectedPolicy { .. }
+        | Action::ApproveProtectedPrograms { .. } => {
+            let (text, details) = folder_change_text(scope, false);
+            return format!("{text}\n\n{details}");
         }
         Action::CopyCollection {
             current, retained, ..
@@ -657,7 +762,7 @@ mod native {
                     &request,
                     ("Mexasafe approval", "Resume protected checkpoint", "Verify and resume"),
                     super::scope_text(offer.scope),
-                    false,
+                    (None, false),
                 )
             }
             PromptExchange::SharedView(client, offer) => present_shared_view(client, offer),
@@ -681,7 +786,7 @@ mod native {
                 present_assertion_with_action(client, offer.binding.session, scope.verify_for_ms, &request,
                     ("Mexasafe · Add to local vault", "Import this file copy?", "Verify and import copy"),
                     format!("{}\n{} bytes\n\nDestination reference  {}\nUser  {}\n\nThe source file stays outside vault protection.",
-                        scope.document_label, scope.length, scope.vault_label, scope.user_label), true,
+                        scope.document_label, scope.length, scope.vault_label, scope.user_label), (None, true),
                 )
             }
             PromptExchange::CreateFile(client, offer) => {
@@ -690,7 +795,7 @@ mod native {
                 present_assertion_with_action(client, offer.binding.session, scope.verify_for_ms, &request,
                     ("Mexasafe · Add to local vault", "Create this protected file?", "Verify and create"),
                     format!("{}\n\nDestination reference  {}\nUser  {}\n\nThe vault will create an empty file.",
-                        scope.document_label, scope.vault_label, scope.user_label), true,
+                        scope.document_label, scope.vault_label, scope.user_label), (None, true),
                 )
             }
             PromptExchange::CreateFolder(client, offer) => {
@@ -845,6 +950,7 @@ mod native {
             renewal: false,
             enrollment: false,
             document_details: None,
+            identifiers: None,
             folder: Some(FolderReview {
                 offer: &offer,
                 page: Cell::new(0),
@@ -898,6 +1004,7 @@ mod native {
             renewal: false,
             enrollment: false,
             document_details: None,
+            identifiers: None,
             folder: None,
             view: Some(View::new()),
         };
@@ -946,7 +1053,7 @@ mod native {
             &request,
             ("Mexasafe application handoff", heading, action),
             super::handoff_text(offer.scope),
-            true,
+            (None, true),
         )
     }
 
@@ -982,7 +1089,7 @@ mod native {
             &request,
             ("Mexasafe · Shared file", heading, action),
             review,
-            true,
+            (None, true),
         )
     }
 
@@ -1024,6 +1131,7 @@ mod native {
         offer: vault_protocol::prompt::document_change::Offer<'_>,
     ) -> Result<(), ()> {
         use vault_protocol::prompt::document_change::Action;
+        let spanish = super::spanish();
         let action = match offer.scope.action {
             Action::Restore { .. } => (
                 "Mexasafe version restore",
@@ -1065,44 +1173,25 @@ mod native {
                 "Restore the entire protected collection?",
                 "Verify and restore collection",
             ),
-            Action::EditProtectedPolicy { change, .. } => {
-                use vault_protocol::prompt::document_change::ProtectedPolicyChange;
-                let (heading, button) = match change {
-                    ProtectedPolicyChange::AddFolder => {
-                        ("Add this protected folder?", "Approve folder")
-                    }
-                    ProtectedPolicyChange::RemoveFolder => {
-                        ("Remove this folder assignment?", "Approve removal")
-                    }
-                    ProtectedPolicyChange::AddProgram => {
-                        ("Add this allowed program?", "Approve program")
-                    }
-                    ProtectedPolicyChange::RemoveProgram => {
-                        ("Remove this allowed program?", "Approve removal")
-                    }
-                };
-                ("Mexasafe protected folder policy", heading, button)
-            }
-            Action::StopProtectingFolder { .. } => (
-                "Mexasafe protected folder",
-                "Return these files as plaintext?",
-                "Approve plaintext export",
-            ),
             Action::RestoreProtectedFile { .. } => (
                 "Mexasafe protected folder history",
                 "Restore this protected file?",
                 "Verify and restore file",
             ),
-            Action::ApproveProtectedPrograms { convert: true, .. } => (
-                "Mexasafe protected folder",
-                "Protect this folder in place?",
-                "Verify and protect",
-            ),
-            Action::ApproveProtectedPrograms { convert: false, .. } => (
-                "Mexasafe protected folder",
-                "Allow these programs while the folder is unlocked?",
-                "Verify and allow",
-            ),
+            Action::EditProtectedPolicy { .. }
+            | Action::StopProtectingFolder { .. }
+            | Action::ApproveProtectedPrograms { .. } => {
+                let (heading, button) =
+                    super::folder_change_action(offer.scope.action, spanish).ok_or(())?;
+                ("Mexasafe", heading, button)
+            }
+        };
+        let (text, details) = if super::folder_change_action(offer.scope.action, spanish).is_some()
+        {
+            let (text, details) = super::folder_change_text(offer.scope, spanish);
+            (text, Some(details))
+        } else {
+            (super::document_change_text(offer.scope), None)
         };
         let request = AssertionRequest::new(
             offer.rp_id,
@@ -1117,11 +1206,14 @@ mod native {
             offer.scope.verify_for_ms,
             &request,
             action,
-            super::document_change_text(offer.scope),
+            text,
             // Allowing the usual programs is part of each unlock.
-            !matches!(
-                offer.scope.action,
-                Action::ApproveProtectedPrograms { convert: false, .. }
+            (
+                details,
+                !matches!(
+                    offer.scope.action,
+                    Action::ApproveProtectedPrograms { convert: false, .. }
+                ),
             ),
         )
     }
@@ -1189,7 +1281,7 @@ mod native {
             } else {
                 super::migration_text(offer.scope)
             },
-            true,
+            (None, true),
         )
     }
 
@@ -1217,6 +1309,7 @@ mod native {
                 renewal: false,
                 enrollment: false,
                 document_details: None,
+                identifiers: None,
                 folder: None,
                 view: Some(View::new()),
             };
@@ -1281,7 +1374,7 @@ mod native {
             request,
             (title, heading, "Continue with hardware key"),
             text,
-            true,
+            (None, true),
         )
     }
 
@@ -1292,7 +1385,7 @@ mod native {
         request: &AssertionRequest,
         (title, heading, button): (&str, &str, &str),
         text: String,
-        protects: bool,
+        (identifiers, protects): (Option<String>, bool),
     ) -> Result<(), ()> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(verify_for_ms));
         let cancellation = RemoteCancellation::from_launch_workspace(session).map_err(|_| ())?;
@@ -1301,7 +1394,7 @@ mod native {
             &cancellation,
             deadline,
             (title, heading),
-            &text,
+            (&text, identifiers.as_deref()),
             button,
             protects,
             |owner, remaining| {
@@ -1364,6 +1457,7 @@ mod native {
             renewal,
             enrollment: false,
             document_details: (!renewal).then_some(details.as_str()),
+            identifiers: None,
             folder: None,
             view: None,
         };
@@ -1446,7 +1540,7 @@ mod native {
                 &cancellation,
                 deadline,
                 ("Mexasafe · Lost-key recovery", "Authorize key replacement"),
-                &Zeroizing::new(super::replacement_review_text(offer)),
+                (&Zeroizing::new(super::replacement_review_text(offer)), None),
                 "Continue to replacement",
                 true,
                 |_, _| Some(()),
@@ -1519,6 +1613,7 @@ mod native {
             renewal: false,
             enrollment: true,
             document_details: None,
+            identifiers: None,
             folder: None,
             view: Some(View::new()),
         };
@@ -1561,7 +1656,7 @@ mod native {
         cancellation: &RemoteCancellation,
         deadline: Instant,
         (title, heading): (&str, &str),
-        text: &str,
+        (text, identifiers): (&str, Option<&str>),
         button: &str,
         protects: bool,
         capture: impl Fn(NonZeroUsize, Duration) -> Option<T>,
@@ -1575,6 +1670,7 @@ mod native {
             renewal: false,
             enrollment: false,
             document_details: None,
+            identifiers,
             folder: None,
             view: protects.then(View::new),
         };
@@ -1595,6 +1691,8 @@ mod native {
         renewal: bool,
         enrollment: bool,
         document_details: Option<&'a str>,
+        /// Shown only when the person expands the details.
+        identifiers: Option<&'a str>,
         folder: Option<FolderReview<'a>>,
         /// Set except for a routine unlock or document session.
         view: Option<View>,
@@ -1736,12 +1834,17 @@ mod native {
             let details = self
                 .document_details
                 .map(|value| Zeroizing::new(wide(value)));
+            let identifiers = self.identifiers.map(|value| Zeroizing::new(wide(value)));
             let hardware_enrollment = self.enrollment && !button.is_empty();
             let enrollment_details = hardware_enrollment.then(|| wide("Use an external FIDO2 key with user verification and key-release support on this PC. The vault also checks the key model against its enrollment policy."));
             let supported = wide("Supported keys");
             let hide_supported = wide("Hide supported-key requirements");
-            let reveal = wide("Show request IDs");
-            let hide = wide("Hide request IDs");
+            let (reveal, hide) = match (self.identifiers.is_some(), super::spanish()) {
+                (false, _) => ("Show request IDs", "Hide request IDs"),
+                (true, false) => ("Show details", "Hide details"),
+                (true, true) => ("Mostrar detalles", "Ocultar detalles"),
+            };
+            let (reveal, hide) = (wide(reveal), wide(hide));
             let key_notice = wide("Keep your security key connected while using the app.");
             let in_view = wide(IN_VIEW);
             let label = wide(button);
@@ -1814,6 +1917,7 @@ mod native {
                 pszContent: content.as_ptr(),
                 pszExpandedInformation: details
                     .as_ref()
+                    .or(identifiers.as_ref())
                     .map(|value| value.as_ptr())
                     .or_else(|| enrollment_details.as_ref().map(|value| value.as_ptr()))
                     .unwrap_or(std::ptr::null()),
@@ -2013,6 +2117,7 @@ mod native {
                 renewal: false,
                 enrollment: true,
                 document_details: None,
+                identifiers: None,
                 folder: None,
                 view: None,
             };
@@ -2056,6 +2161,7 @@ mod native {
                 renewal: false,
                 enrollment: false,
                 document_details: None,
+                identifiers: None,
                 folder: None,
                 view: Some(View::new()),
             };
@@ -2373,8 +2479,31 @@ mod tests {
         assert!(programs.contains(&format!(
             "C:\\Windows\\explorer.exe\nSigner SHA-256  {signer}"
         )));
-        assert!(programs.contains(r"C:\Documents\Accounting"));
         assert!(programs.contains("then remove the readable originals"));
+        // The words come first; identifiers wait behind the details button.
+        for spanish in [false, true] {
+            for convert in [false, true] {
+                let action = Action::ApproveProtectedPrograms {
+                    digest: [7; 32],
+                    convert,
+                };
+                let (text, details) = folder_change_text(
+                    Scope {
+                        action,
+                        application_label: r"C:\Documents\Accounting",
+                        document_label: &review,
+                        ..scope
+                    },
+                    spanish,
+                );
+                assert!(text.starts_with("C:\\Documents\\Accounting\n"));
+                assert!(text.contains("\nexplorer.exe\n"));
+                assert!(!text.contains(&signer) && !text.contains("01010101"));
+                assert!(details.contains(&signer) && details.contains("01010101"));
+                assert_eq!(text.contains("borrará los originales"), spanish && convert);
+                assert!(folder_change_action(action, spanish).is_some());
+            }
+        }
     }
 
     #[test]

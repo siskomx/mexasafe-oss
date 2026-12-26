@@ -3540,9 +3540,14 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Revoke authority held by the verified broker caller's Windows sign-in.
+    /// Revoke authority held by the verified broker caller's Windows sign-in,
+    /// except sessions in `saving`, whose folders already refuse programs.
     #[cfg(windows)]
-    pub(crate) fn lock_sign_in(&self, caller: ExecutionIdentity) -> Result<(), Error> {
+    pub(crate) fn lock_sign_in(
+        &self,
+        caller: ExecutionIdentity,
+        saving: &[SessionId],
+    ) -> Result<(), Error> {
         let reason = RevokeReason::UserLocked;
         let mut state = self.authority()?;
         if state.management.as_ref().is_some_and(|pending| {
@@ -3552,13 +3557,15 @@ impl Coordinator {
         }) {
             state.end_management(reason);
         }
-        for record in state.sessions.values_mut() {
+        for (id, record) in &mut state.sessions {
             let execution = record
                 .authentication
                 .as_ref()
                 .map(|pending| pending.intent.execution)
                 .or_else(|| record.session.approval().map(|approval| approval.execution));
-            if execution.is_some_and(|execution| caller.same_sign_in(execution)) {
+            if execution.is_some_and(|execution| caller.same_sign_in(execution))
+                && !saving.contains(id)
+            {
                 record.revoke(reason);
             }
         }

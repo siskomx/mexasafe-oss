@@ -124,6 +124,7 @@ thread_local! {
     static CAPACITY_ALERT: Cell<Option<Instant>> = const { Cell::new(None) };
     static ALERTED: Cell<bool> = const { Cell::new(false) };
     static FOUND_ALERT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static BLOCKED_SHOWN: RefCell<Vec<(vault_protocol::broker::protected_session::ProgramName, bool)>> = const { RefCell::new(Vec::new()) };
     static UNSAVED_ALERT: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -1187,6 +1188,16 @@ pub(super) fn tick(window: HWND) {
     if TRAY_STATE.replace(session) != session {
         tray(window, NIM_MODIFY, None);
     }
+    // The window was closed while a folder was open, and the folder is locked now.
+    // SAFETY: the window belongs to this thread.
+    if session == Some(vault_protocol::broker::protected_session::State::Locked)
+        && !dashboard_unlocked(window)
+        && unsafe { IsWindowVisible(window) } == 0
+    {
+        // SAFETY: as above; WM_DESTROY ends the message loop.
+        unsafe { DestroyWindow(window) };
+        return;
+    }
     let minutes = idle_limit(OPTIONS.get().idle, FEATURES.get());
     let unlocked = dashboard_unlocked(window);
     if minutes != 0 && unlocked && !LOCK_REQUEST.with_borrow(Option::is_some) {
@@ -1225,6 +1236,23 @@ pub(super) fn tick(window: HWND) {
             "Los archivos hallados en la ubicación de tu carpeta se movieron a un lado. NO están protegidos. Revísalos y muévelos o bórralos:",
         );
         let warning = format!("{warning} ({}) {}", found.len(), found.join("; "));
+        status(window, &warning);
+        tray(window, NIM_MODIFY, Some(&warning));
+    }
+    if session == Some(vault_protocol::broker::protected_session::State::Locked) {
+        BLOCKED_SHOWN.with_borrow_mut(Vec::clear);
+    }
+    // Once per program and unlock: some programs keep trying.
+    if let Some(blocked) = DASHBOARD_SESSION.with_borrow(|session| session.blocked)
+        && BLOCKED_SHOWN.with_borrow_mut(|shown| {
+            let new = !shown.contains(&blocked);
+            if new {
+                shown.push(blocked);
+            }
+            new
+        })
+    {
+        let warning = blocked_text(blocked.0.as_str(), blocked.1);
         status(window, &warning);
         tray(window, NIM_MODIFY, Some(&warning));
     }
@@ -1310,6 +1338,40 @@ pub(super) fn tick(window: HWND) {
             Some(tr("Folders locked", "Carpetas bloqueadas")),
         );
     }
+}
+
+fn blocked_text(program: &str, updated: bool) -> String {
+    let reason = if updated {
+        tr(
+            "Mexasafe blocked it because its signature changed, usually after an update. If you updated it, lock the folder and add it again in Folders → Manage programs.",
+            "Mexasafe lo bloqueó porque cambió su firma, normalmente tras una actualización. Si lo actualizaste, bloquea la carpeta y agrégalo de nuevo en Carpetas → Administrar programas.",
+        )
+    } else {
+        tr(
+            "Mexasafe blocked it from your folder. If you trust it, lock the folder and add it in Folders → Manage programs. If not, leave it blocked.",
+            "Mexasafe le impidió abrir tu carpeta. Si confías en él, bloquea la carpeta y agrégalo en Carpetas → Administrar programas. Si no, déjalo bloqueado.",
+        )
+    };
+    format!("{program}: {reason}")
+}
+
+/// Closing the window while a folder is open keeps the timed lock and the
+/// warnings running from the notification area.
+pub(super) fn keep_running(window: HWND) -> bool {
+    if !TRAY_ACTIVE.get() || !dashboard_unlocked(window) {
+        return false;
+    }
+    tray(
+        window,
+        NIM_MODIFY,
+        Some(tr(
+            "Your folder is still open. Mexasafe keeps running here so it can lock it. Right-click this icon to lock now.",
+            "Tu carpeta sigue abierta. Mexasafe sigue aquí para poder bloquearla. Haz clic derecho en este icono para bloquear ahora.",
+        )),
+    );
+    // SAFETY: the window belongs to this thread.
+    unsafe { ShowWindow(window, SW_HIDE) };
+    true
 }
 
 fn tray(window: HWND, command: u32, message: Option<&str>) -> bool {

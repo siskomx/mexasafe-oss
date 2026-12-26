@@ -1709,9 +1709,24 @@ impl Broker {
                                         enrollment: enrollment.as_mut(),
                                     }
                                     .cancel(IntakeScope::SignIn(caller));
+                                    #[cfg(all(
+                                        feature = "winfsp-pilot",
+                                        mexasafe_native_workspace
+                                    ))]
+                                    let saving = runtime.begin_folder_lock(caller);
+                                    #[cfg(not(all(
+                                        feature = "winfsp-pilot",
+                                        mexasafe_native_workspace
+                                    )))]
+                                    let saving = [];
+                                    #[cfg(all(
+                                        feature = "winfsp-pilot",
+                                        mexasafe_native_workspace
+                                    ))]
+                                    protected_opens.lock(&saving);
                                     runtime
                                         .authority()
-                                        .lock_sign_in(caller)
+                                        .lock_sign_in(caller, &saving)
                                         .map_err(|_| Refusal::Unavailable)
                                 });
                             broker::encode_lock_sign_in_reply(id, outcome)

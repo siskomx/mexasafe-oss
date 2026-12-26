@@ -218,6 +218,15 @@ impl Upkeep {
     }
 }
 
+impl Upkeep {
+    /// Retry waiting saves now instead of at the next pass.
+    pub(super) fn wake(&self) {
+        if let Some(thread) = &self.thread {
+            thread.thread().unpark();
+        }
+    }
+}
+
 impl Drop for Upkeep {
     /// Wait for the thread, so that it never outlives the lock.
     fn drop(&mut self) {

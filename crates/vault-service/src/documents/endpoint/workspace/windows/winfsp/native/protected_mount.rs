@@ -88,6 +88,8 @@ pub(crate) struct ProtectedMount {
     mount: NonNull<c_void>,
     _state: Arc<Mutex<MountedFolder>>,
     unsaved: Arc<std::sync::atomic::AtomicBool>,
+    /// Set once the owner asked to lock. Programs are refused from then on.
+    locking: Arc<std::sync::OnceLock<std::time::Instant>>,
     upkeep: Option<Upkeep>,
     share_lifetime: Arc<std::sync::atomic::AtomicBool>,
     _volume: Vec<u16>,
@@ -265,7 +267,9 @@ impl ProtectedMount {
         let volume_serial =
             next_volume_serial().map_err(|_| ("winfsp-volume-serial", STATUS_IO_DEVICE_ERROR))?;
         let unsaved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let locking = Arc::new(std::sync::OnceLock::new());
         let state = Arc::new(Mutex::new(MountedFolder {
+            locking: Arc::clone(&locking),
             unsaved: Arc::clone(&unsaved),
             room: Room::default(),
             authority,
@@ -315,6 +319,7 @@ impl ProtectedMount {
         let mut mounted = Self {
             mount: NonNull::new(mount).ok_or(("winfsp-mount-handle", STATUS_IO_DEVICE_ERROR))?,
             _state: state,
+            locking,
             unsaved,
             upkeep: None,
             share_lifetime: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -329,6 +334,38 @@ impl ProtectedMount {
                 .map_err(|_| ("protected-folder-upkeep", STATUS_IO_DEVICE_ERROR))?,
         );
         Ok(mounted)
+    }
+
+    /// Refuse programs now, but let files they already finished writing be
+    /// sealed before the caller ends the session. Removing the key still ends
+    /// the session at once.
+    pub(crate) fn begin_lock(&self) {
+        self.locking.get_or_init(std::time::Instant::now);
+        if let Some(upkeep) = &self.upkeep {
+            upkeep.wake();
+        }
+    }
+
+    pub(crate) fn locking(&self) -> bool {
+        self.locking.get().is_some()
+    }
+
+    /// Whether a lock that began can end the session. A program that keeps a
+    /// changed file open delays it for 10 seconds. Sealing one large file may
+    /// take longer, because stopping it would lose that file.
+    pub(crate) fn saves_finished(&self) -> bool {
+        let Some(waited) = self.locking.get().map(std::time::Instant::elapsed) else {
+            return true;
+        };
+        match self._state.try_lock() {
+            Ok(folder) => waited.as_secs() >= 10 || !folder.has_unsealed(),
+            Err(std::sync::TryLockError::WouldBlock) => waited.as_secs() >= 300,
+            Err(std::sync::TryLockError::Poisoned(_)) => true,
+        }
+    }
+
+    pub(crate) fn belongs_to(&self, caller: ExecutionIdentity) -> bool {
+        self.path_operator.execution().same_sign_in(caller)
     }
 
     /// An app closed a file whose changes are not sealed yet.
@@ -522,6 +559,12 @@ impl ProtectedMount {
             .is_ok()
     }
 
+    pub(crate) fn recently_blocked(
+        &self,
+    ) -> Option<super::super::super::super::protected_folder_admission::Blocked> {
+        self._state.try_lock().ok()?.origin.recently_blocked()
+    }
+
     pub(crate) fn recent_bulk_change(&self) -> bool {
         self._state.try_lock().is_ok_and(|mount| {
             mount
@@ -540,12 +583,12 @@ impl ProtectedMount {
 impl Drop for ProtectedMount {
     fn drop(&mut self) {
         drop(self.upkeep.take());
-        if self.unsaved_changes()
-            && let Ok(mut folder) = self._state.lock()
+        if let Ok(mut folder) = self._state.lock()
+            && folder.has_unsealed()
         {
             // A lock already ended access, but another kind of stop may not have.
             folder.save_waiting();
-            if self.unsaved_changes() {
+            if folder.has_unsealed() {
                 crate::host::publish_protected_storage(
                     folder.folder.session(),
                     "save-lost",
@@ -627,6 +670,8 @@ struct Node {
     target: Option<Target>,
     buffer: Option<EditBuffer>,
     modified: bool,
+    /// A write was refused by a lock, so the staged contents are incomplete.
+    interrupted: bool,
     time: Option<LastWriteTime>,
     delete_pending: bool,
 }
@@ -722,9 +767,36 @@ struct MountedFolder {
     stop_hold: bool,
     room: Room,
     unsaved: Arc<std::sync::atomic::AtomicBool>,
+    locking: Arc<std::sync::OnceLock<std::time::Instant>>,
 }
 
 impl MountedFolder {
+    fn has_unsealed(&self) -> bool {
+        self.nodes
+            .values()
+            .any(|node| node.modified && node.path.is_some())
+    }
+
+    /// After a lock began, only finishing what was already written is allowed.
+    /// A refused write means the program was not done, so its partial changes
+    /// are dropped and the last complete version stays current.
+    fn admit_while_locking(&mut self, request: &Request) -> Result<(), NTSTATUS> {
+        let node = self
+            .handles
+            .get(&request.handle)
+            .and_then(|handle| self.nodes.get_mut(&handle.id));
+        match (request.operation, node) {
+            (INSPECT | GET_SECURITY | FLUSH | CLEANUP | KEEP_SECURITY, _) => Ok(()),
+            (SET_BASIC_INFO, Some(node)) if !node.interrupted => Ok(()),
+            (WRITE | RESIZE, Some(node)) => {
+                node.interrupted = true;
+                node.modified = false;
+                Err(STATUS_ACCESS_DENIED)
+            }
+            _ => Err(STATUS_ACCESS_DENIED),
+        }
+    }
+
     /// Whether nothing is open but folders whose names a program lists. Any
     /// program can hold those, so they must not block recovery.
     fn only_names_open(&self) -> bool {
@@ -761,6 +833,9 @@ impl MountedFolder {
         }
         if self.stop_hold {
             return Err(STATUS_ACCESS_DENIED);
+        }
+        if self.locking.get().is_some() {
+            self.admit_while_locking(request)?;
         }
         let authority = Arc::clone(&self.authority);
         let execution = self.execution;
@@ -864,6 +939,7 @@ impl MountedFolder {
                 target: node_target,
                 buffer: None,
                 modified: false,
+                interrupted: false,
                 time: None,
                 delete_pending: false,
             });
@@ -1835,6 +1911,48 @@ mod tests {
                     "no prior save for {filename}"
                 );
                 println!("OFFICE_FIXTURE_HISTORY {filename}: {:?}", history.revisions);
+            }
+        }
+        // A lock refuses programs at once, but keeps a file that was already
+        // written, and never keeps one that was only partly written.
+        let (kept, partial) = (mount_path.join("kept.txt"), large.clone());
+        let script = "const fs = require('node:fs'); const [name, ready, go, more] = process.argv.slice(1); const file = fs.openSync(name, more ? 'r+' : 'w'); fs.writeSync(file, 'before the lock'); fs.writeFileSync(ready, ''); const wait = new Int32Array(new SharedArrayBuffer(4)); while (!fs.existsSync(go)) Atomics.wait(wait, 0, 0, 20); if (more) { try { fs.writeSync(file, 'after'); process.exit(3); } catch (error) { if (!['EPERM', 'EACCES', 'EBADF'].includes(error.code)) throw error; } } fs.closeSync(file);";
+        let go = scratch.0.join("go");
+        let mut writers: Vec<_> = [(&kept, "ready-1", ""), (&partial, "ready-2", "more")]
+            .into_iter()
+            .map(|(file, ready, more)| {
+                let ready = scratch.0.join(ready);
+                let writer = Command::new(&node)
+                    .env_remove("NODE_OPTIONS")
+                    .args(["-e", script, "--"])
+                    .args([file, &ready, &go])
+                    .arg(more)
+                    .spawn()
+                    .unwrap();
+                wait_for(&|| ready.exists());
+                writer
+            })
+            .collect();
+        mount.begin_lock();
+        assert!(!mount.saves_finished());
+        assert!(contents(&large).is_empty(), "a new read is refused");
+        fs::write(&go, b"").unwrap();
+        for writer in &mut writers {
+            assert!(writer.wait().unwrap().success());
+        }
+        wait_for(&|| mount.saves_finished());
+        {
+            let mut guard = mount._state.lock().unwrap();
+            assert!(!guard.has_unsealed());
+            let (_, store) = guard.folder.mounted_store();
+            for (name, expected) in [
+                ("kept.txt", "before the lock".to_owned()),
+                ("large.txt", "a".repeat(100_000)),
+            ] {
+                let saved = store.entry(name).unwrap().unwrap();
+                let mut bytes = Vec::new();
+                store.read(&saved.target, &mut bytes).unwrap();
+                assert_eq!(bytes, expected.as_bytes(), "{name}");
             }
         }
         fixture.remove_fixture_key(&authority).unwrap();

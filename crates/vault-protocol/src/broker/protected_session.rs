@@ -8,6 +8,34 @@ pub(super) const STATE: u8 = 68;
 const STILL_LOCKING: u8 = 68;
 pub const REPLY_BYTES: usize = wire::HEADER + 49;
 
+/// The start of an executable's file name, for display only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProgramName([u8; 32]);
+
+impl ProgramName {
+    pub fn new(name: &str) -> Option<Self> {
+        let mut bytes = [0; 32];
+        let mut end = 0;
+        for ch in name.chars() {
+            if ch.is_control() || end + ch.len_utf8() > bytes.len() {
+                break;
+            }
+            end += ch.encode_utf8(&mut bytes[end..]).len();
+        }
+        (end != 0).then_some(Self(bytes))
+    }
+
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|byte| *byte == 0).unwrap_or(32);
+        std::str::from_utf8(&self.0[..end]).unwrap_or_default()
+    }
+
+    fn decode(bytes: [u8; 32]) -> Option<Self> {
+        let text = std::str::from_utf8(&bytes).ok()?.trim_end_matches('\0');
+        Self::new(text).filter(|name| name.0 == bytes)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
     Locked,
@@ -22,6 +50,13 @@ pub enum State {
     },
     LowCapacity {
         collection: [u8; 16],
+    },
+    /// A program of this sign-in was just refused. `updated` means its path is
+    /// allowed, but its signature is no longer the approved one.
+    Blocked {
+        collection: [u8; 16],
+        program: ProgramName,
+        updated: bool,
     },
     /// An app closed a file whose changes the vault could not seal yet.
     Unsaved {
@@ -63,6 +98,15 @@ pub fn encode_reply(id: RequestId, state: Result<State, Refusal>) -> [u8; REPLY_
                 State::LowCapacity { collection } => {
                     body[33..49].copy_from_slice(&collection);
                     6
+                }
+                State::Blocked {
+                    collection,
+                    program,
+                    updated,
+                } => {
+                    body[1..33].copy_from_slice(&program.0);
+                    body[33..49].copy_from_slice(&collection);
+                    if updated { 9 } else { 8 }
                 }
                 State::Unsaved { collection } => {
                     body[33..49].copy_from_slice(&collection);
@@ -109,6 +153,18 @@ pub fn decode_reply(
                 State::BulkChange { collection }
             } else {
                 State::Unlocked { collection }
+            }))
+        }
+        (STATE, 8 | 9) => {
+            let collection = body[33..49].try_into().map_err(|_| InvalidLength)?;
+            let program = body[1..33].try_into().map_err(|_| InvalidLength)?;
+            if collection == [0; 16] {
+                return Err(InvalidLength);
+            }
+            Ok(Ok(State::Blocked {
+                collection,
+                program: ProgramName::decode(program).ok_or(InvalidLength)?,
+                updated: body[0] == 9,
             }))
         }
         (DENIED, 0) if body[1..] == [0; 48] => Ok(Err(Refusal::Denied)),
@@ -159,11 +215,36 @@ mod tests {
             State::Unsaved {
                 collection: [9; 16],
             },
+            State::Blocked {
+                collection: [9; 16],
+                program: ProgramName::new("notepad.exe").unwrap(),
+                updated: false,
+            },
+            State::Blocked {
+                collection: [9; 16],
+                program: ProgramName::new(&"ñ".repeat(40)).unwrap(),
+                updated: true,
+            },
             State::Locking,
         ] {
             let frame = encode_reply(ID, Ok(state));
             assert_eq!(decode_reply(ID, &frame), Ok(Ok(state)));
         }
+    }
+
+    #[test]
+    fn a_program_name_is_cut_and_never_malformed() {
+        assert_eq!(ProgramName::new(""), None);
+        assert_eq!(ProgramName::new("a\nb").unwrap().as_str(), "a");
+        assert_eq!(
+            ProgramName::new(&"ñ".repeat(40)).unwrap().as_str(),
+            "ñ".repeat(16)
+        );
+        let mut hidden = [0; 32];
+        hidden[..3].copy_from_slice(b"a\0b");
+        assert_eq!(ProgramName::decode(hidden), None);
+        assert_eq!(ProgramName::decode([0xff; 32]), None);
+        assert_eq!(ProgramName::decode([0; 32]), None);
     }
 
     #[test]

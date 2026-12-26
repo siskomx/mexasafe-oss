@@ -163,6 +163,26 @@ pub(super) fn select_folder_to_protect(window: HWND) -> Result<Option<String>, &
             "Elige la carpeta que quieres proteger"
         )),
     )
+    .map(|path| path.filter(|path| accept_location(window, path)))
+}
+
+fn accept_location(window: HWND, path: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW,
+    };
+    // SAFETY: the captions are static and the owner window is live.
+    !vault_protocol::in_onedrive(path)
+        || unsafe {
+            MessageBoxW(
+                window,
+                localized_wide!(
+                    "This folder is in OneDrive. Each time it locks, OneDrive can treat your files as deleted and remove them from your other devices. Readable copies can also stay online, outside Mexasafe.\n\nA folder outside OneDrive is safer. Use this one anyway?",
+                    "Esta carpeta está en OneDrive. Cada vez que se bloquee, OneDrive puede tratar tus archivos como borrados y quitarlos de tus otros dispositivos. También pueden quedar copias legibles en línea, fuera de Mexasafe.\n\nEs más seguro usar una carpeta fuera de OneDrive. ¿Usar esta de todos modos?"
+                ),
+                windows_sys::w!("Mexasafe"),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            )
+        } == IDYES
 }
 
 fn select_folder(window: HWND, title: PCWSTR) -> Result<Option<String>, &'static str> {

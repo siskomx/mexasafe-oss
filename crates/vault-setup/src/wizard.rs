@@ -201,7 +201,7 @@ fn tr(en: &'static str, es: &'static str) -> &'static str {
 }
 
 // The shell owns the modal dialog. Every label stays alive until it returns.
-fn page(title: &str, body: &str, actions: &[(i32, String)]) -> Result<i32, String> {
+fn page(title: &str, body: &str, default: i32, actions: &[(i32, String)]) -> Result<i32, String> {
     use windows_sys::Win32::UI::Controls::{
         TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
         TDF_USE_COMMAND_LINKS, TaskDialogIndirect,
@@ -229,7 +229,7 @@ fn page(title: &str, body: &str, actions: &[(i32, String)]) -> Result<i32, Strin
         pszContent: body.as_ptr(),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
-        nDefaultButton: IDCANCEL,
+        nDefaultButton: default,
         cxWidth: 300,
         ..Default::default()
     };
@@ -249,6 +249,7 @@ fn guide(handoff: bool) -> Result<(), String> {
     let spanish = match page(
         "Mexasafe",
         "Choose your language / Elige tu idioma",
+        100,
         &[(100, "English".into()), (101, "Español".into())],
     )? {
         100 => false,
@@ -263,6 +264,7 @@ fn guide(handoff: bool) -> Result<(), String> {
         } else {
             tr("This build requires WinFsp to be installed first.", "Esta versión requiere que WinFsp ya esté instalado.")
         },
+        100,
         &[
             (100, tr("Protect a folder\nYou need a Security Key NFC by Yubico (other models do not work here yet) and a USB drive for recovery.", "Proteger una carpeta\nNecesitas una Security Key NFC de Yubico (otros modelos aún no funcionan aquí) y una memoria USB para recuperación.").into()),
             (101, tr("Restore a backup\nOn a clean PC, connect your recovery drives and locate the dated backup.", "Restaurar un respaldo\nEn un equipo limpio, conecta las unidades de recuperación y localiza el respaldo con fecha.").into()),
@@ -296,6 +298,7 @@ fn guide(handoff: bool) -> Result<(), String> {
                     "Use a disposable test PC only. Installing will trust every program signed by this test certificate on this PC.\n\nCopy the 64-character SignerSha256 from the trusted release message. No certificate file is needed.",
                     "Usa solo un equipo de pruebas desechable. Al instalar, el equipo confiará en todos los programas firmados con este certificado de prueba.\n\nCopia los 64 caracteres de SignerSha256 del mensaje de distribución confiable. No necesitas un archivo de certificado.",
                 ),
+                IDCANCEL,
                 &[(
                     100,
                     tr("Verify from clipboard", "Verificar desde el portapapeles").into(),
@@ -398,6 +401,7 @@ fn guide(handoff: bool) -> Result<(), String> {
                 tr("Choose each location", "Elige cada ubicación")
             },
             body,
+            IDCANCEL,
             &actions,
         )?;
         if action == 110 && ready {
@@ -421,6 +425,19 @@ fn guide(handoff: bool) -> Result<(), String> {
                 ),
                 MB_ICONWARNING,
             );
+            continue;
+        }
+        if !restore
+            && i == 0
+            && vault_protocol::in_onedrive(&path)
+            && prompt(
+                tr(
+                    "This folder is in OneDrive. Each time it locks, OneDrive can treat your files as deleted and remove them from your other devices. Readable copies can also stay online, outside Mexasafe.\n\nA folder outside OneDrive is safer. Use this one anyway?",
+                    "Esta carpeta está en OneDrive. Cada vez que se bloquee, OneDrive puede tratar tus archivos como borrados y quitarlos de tus otros dispositivos. También pueden quedar copias legibles en línea, fuera de Mexasafe.\n\nEs más seguro usar una carpeta fuera de OneDrive. ¿Usar esta de todos modos?",
+                ),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            ) != IDYES
+        {
             continue;
         }
         if !restore && i > 0 {

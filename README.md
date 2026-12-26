@@ -1,10 +1,17 @@
 # Mexasafe
 
-Mexasafe is a Windows data protection app for selected files, folders, and databases. Its service encrypts protected data at rest and mediates access to it. The release contract requires explicit permission for the approved application, user, and resource for each protected create, read, update, and delete operation. Hardware-key sessions control when those permissions can be exercised.
+Mexasafe keeps the folders you choose encrypted, so ransomware running as you cannot read or change your files. A folder opens at its usual place only after you touch your security key, and only programs you approved can use it. Earlier versions of your files stay encrypted for recovery.
 
-Mexasafe is not a document editor or viewer and does not include one. Approved third-party applications, such as Word, Excel, and QuickBooks, perform all document viewing and editing through the Mexasafe broker. The `vault-editor` executable in this checkout is a synthetic test fixture for the document protocol and never ships. The project targets one complete release, with production acceptance gates still open.
+**This is a preview.** Install it only on a test PC. It has been tested with a software key and simple files, not yet with a physical key or Microsoft Office on a real PC.
 
-The first release protects a whole Windows folder at its original path. While the key keeps it unlocked, programs approved by executable path and Authenticode signer can open and save its files. Earlier saves remain sealed for recovery.
+What it does not stop:
+
+- Ransomware that has administrator rights.
+- Malware that takes over an approved program, File Explorer included, while a folder is unlocked. Lock the folder when you finish.
+- Recovery of the original files from free disk space or an online recycle bin after you first protect a folder. Turn on BitLocker, and do not protect a folder inside OneDrive.
+
+You keep using your own programs, such as Word and Excel. Mexasafe is not an editor or viewer.
+
 
 ## Build
 
@@ -74,11 +81,15 @@ and a second place for the other half of your recovery, best another USB drive.
    Until step 3 is done, Home shows the folder as **NOT protected yet**.
 3. **Every day.** Choose **Unlock**, touch your key and work in the folder as
    usual. It locks when you choose **Lock now**, unplug the key or stop using
-   the PC for 15 minutes.
+   the PC for 15 minutes. If you close the window while a folder is open,
+   Mexasafe keeps running beside the clock so that it can still lock. Choose
+   **Lock now** and wait for **Locked** before you unplug the key: files still
+   being saved are lost if the key goes first.
 
 Only approved programs can open protected files: File Explorer, plus Word and
-Excel when they are installed. Any other program gets "access denied" until you
-add it in **Folders → Manage programs**.
+Excel when setup finds them. Mexasafe blocks any other program and tells you its
+name. Add it in **Folders → Manage programs** if you trust it. After an update, a
+program can come with a new signature: add it there again.
 
 | I want to | Go to |
 |---|---|
@@ -99,6 +110,12 @@ your programs again.
 **Before upgrading from 0.1.1 or earlier**, make a backup and keep it. This
 version upgrades a vault's database when it opens it, and earlier versions
 cannot open an upgraded vault.
+
+To uninstall, run this from an elevated prompt. It keeps the vault and its keys:
+
+```powershell
+.\mexasafe-setup-<version>-x64.exe uninstall
+```
 
 ## Code signing policy
 
@@ -123,9 +140,7 @@ Every team member uses multi-factor authentication for GitHub and SignPath.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or
-operating it. Database gateways connect only to servers that an
-administrator configures, and backups go only to destinations that an
-administrator configures.
+operating it. Backups go only to the places that you choose.
 
 ## License
 

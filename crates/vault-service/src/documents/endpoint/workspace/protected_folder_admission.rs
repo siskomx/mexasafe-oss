@@ -1,6 +1,8 @@
 //! Program admission decisions for an approved protected-folder policy snapshot.
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path, time::Instant};
+
+use vault_protocol::broker::protected_session::ProgramName;
 
 use crate::installed_policy::ProtectedFolderProgram;
 
@@ -12,6 +14,15 @@ const MAX_CACHED_PROCESSES: usize = 1024;
 pub(crate) struct ProgramAdmission {
     programs: BTreeMap<String, ProtectedFolderProgram>,
     decisions: BTreeMap<(u32, u64), (String, bool)>,
+    /// The last refusal, so the desktop can say why a program could not open a file.
+    blocked: Option<Blocked>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Blocked {
+    pub(crate) program: ProgramName,
+    pub(crate) updated: bool,
+    at: Instant,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -20,7 +31,22 @@ impl ProgramAdmission {
         Self {
             programs: approved_programs,
             decisions: BTreeMap::new(),
+            blocked: None,
         }
+    }
+
+    pub(super) fn recently_blocked(&self) -> Option<Blocked> {
+        self.blocked
+            .filter(|blocked| blocked.at.elapsed().as_secs() < 5)
+    }
+
+    fn note_blocked(&mut self, path: &str, updated: bool) {
+        let name = path.rsplit('\\').next().unwrap_or(path);
+        self.blocked = ProgramName::new(name).map(|program| Blocked {
+            program,
+            updated,
+            at: Instant::now(),
+        });
     }
 
     /// The provider must authenticate the requester and hold the live process
@@ -40,11 +66,16 @@ impl ProgramAdmission {
         }
         let path = image_path.to_ascii_lowercase();
         let Some(program) = self.programs.get(&path) else {
+            self.note_blocked(image_path, false);
             return false;
         };
         let key = (pid, created);
         if let Some((observed_path, allowed)) = self.decisions.get(&key) {
-            return *observed_path == path && *allowed;
+            let allowed = *observed_path == path && *allowed;
+            if !allowed {
+                self.note_blocked(image_path, true);
+            }
+            return allowed;
         }
         let Ok(signer) = verified_signer(&program.path) else {
             return false;
@@ -54,6 +85,9 @@ impl ProgramAdmission {
             self.decisions.clear();
         }
         self.decisions.insert(key, (path, allowed));
+        if !allowed {
+            self.note_blocked(image_path, true);
+        }
         allowed
     }
 
@@ -202,6 +236,22 @@ mod tests {
         assert!(!admission.allows(12, 1, 2, r"C:\Temp\WINWORD.EXE", |_| {
             panic!("an executable at a different path cannot use this signer pin")
         }));
+    }
+
+    #[test]
+    fn a_refusal_names_the_program_and_tells_an_update_from_a_stranger() {
+        let seen = |admission: &ProgramAdmission| {
+            admission
+                .recently_blocked()
+                .map(|blocked| (blocked.program.as_str().to_owned(), blocked.updated))
+        };
+        let mut admission = admission();
+        assert!(admission.allows(10, 1, 2, WORD, |_| Ok(Some(SIGNER))));
+        assert_eq!(seen(&admission), None);
+        assert!(!admission.allows(11, 1, 2, r"C:\Temp\evil.exe", |_| Ok(None)));
+        assert_eq!(seen(&admission), Some(("evil.exe".into(), false)));
+        assert!(!admission.allows(12, 1, 2, WORD, |_| Ok(Some([1; 32]))));
+        assert_eq!(seen(&admission), Some(("WINWORD.EXE".into(), true)));
     }
 
     #[test]

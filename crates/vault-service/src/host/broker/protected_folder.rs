@@ -61,6 +61,8 @@ struct FolderSession {
     owner: ExecutionIdentity,
     vault: VaultId,
     collection: [u8; 16],
+    /// A lock began, and the folder is sealing its last files.
+    locking: bool,
 }
 
 pub(super) enum IntakeError {
@@ -84,6 +86,14 @@ impl IntakeError {
 }
 
 impl Opens {
+    pub(super) fn lock(&mut self, saving: &[SessionId]) {
+        for id in saving {
+            if let Some(entry) = self.0.get_mut(id) {
+                entry.locking = true;
+            }
+        }
+    }
+
     pub(super) fn reap(&mut self, authority: &Coordinator, in_flight: Option<SessionId>) {
         self.0
             .retain(|&id, _| in_flight == Some(id) || authority.tracks_session(id).unwrap_or(true));
@@ -115,6 +125,10 @@ impl Opens {
             {
                 continue;
             }
+            if entry.locking {
+                state = State::Locking;
+                continue;
+            }
             let observed = runtime
                 .open_state(entry.id.session)
                 .map_err(|_| Refusal::Unavailable)?;
@@ -130,6 +144,13 @@ impl Opens {
                 if mount.unsaved_changes() {
                     return Ok(State::Unsaved {
                         collection: entry.collection,
+                    });
+                }
+                if let Some(blocked) = mount.recently_blocked() {
+                    return Ok(State::Blocked {
+                        collection: entry.collection,
+                        program: blocked.program,
+                        updated: blocked.updated,
                     });
                 }
                 if mount.low_capacity(caller) {
@@ -264,7 +285,7 @@ pub(super) fn register(
             let state = authority
                 .observed_open_state(open.id.session)
                 .map_err(|_| Refusal::Unavailable)?;
-            if !opening_state(state) && !mounted_state(state) {
+            if open.locking || (!opening_state(state) && !mounted_state(state)) {
                 return Err(IntakeError::StillLocking);
             }
             if same_folder {
@@ -317,6 +338,7 @@ pub(super) fn register(
             owner: execution,
             vault: request.vault,
             collection: request.collection,
+            locking: false,
         },
     );
     Ok(attempt.session)

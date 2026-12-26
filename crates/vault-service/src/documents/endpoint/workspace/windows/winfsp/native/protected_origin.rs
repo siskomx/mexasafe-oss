@@ -13,7 +13,7 @@ use windows_sys::{
 
 use crate::{
     coordinator::{Coordinator, FolderMetadataTarget},
-    documents::endpoint::workspace::protected_folder_admission::ProgramAdmission,
+    documents::endpoint::workspace::protected_folder_admission::{Blocked, ProgramAdmission},
     ipc::windows::{LaunchIdentity, NativeLogon},
 };
 
@@ -52,6 +52,10 @@ impl ProtectedOrigin {
             owner,
             operator,
         }
+    }
+
+    pub(super) fn recently_blocked(&self) -> Option<Blocked> {
+        self.programs.recently_blocked()
     }
 
     pub(super) fn open(
