@@ -126,7 +126,7 @@ impl Opens {
                 continue;
             }
             if entry.locking {
-                state = State::Locking;
+                state = more_urgent(state, State::Locking);
                 continue;
             }
             let observed = runtime
@@ -135,44 +135,73 @@ impl Opens {
             if mounted_state(observed)
                 && let Some((mount, _)) = runtime.live_protected_mount(entry.id.session)
             {
-                // Possible ransomware outranks advice to keep the folder open.
-                if mount.recent_bulk_change() {
-                    return Ok(State::BulkChange {
-                        collection: entry.collection,
-                    });
-                }
-                if mount.unsaved_changes() {
-                    return Ok(State::Unsaved {
-                        collection: entry.collection,
-                    });
-                }
-                if let Some(blocked) = mount.recently_blocked() {
-                    return Ok(State::Blocked {
-                        collection: entry.collection,
+                let collection = entry.collection;
+                let seen = if mount.recent_bulk_change() {
+                    State::BulkChange { collection }
+                } else if mount.unsaved_changes() {
+                    State::Unsaved { collection }
+                } else if let Some(blocked) = mount.recently_blocked() {
+                    State::Blocked {
+                        collection,
                         program: blocked.program,
                         updated: blocked.updated,
-                    });
-                }
-                if mount.low_capacity(caller) {
-                    return Ok(State::LowCapacity {
-                        collection: entry.collection,
-                    });
-                }
-                // The receipt stays with the process that unlocked.
-                return Ok(State::Unlocked {
-                    collection: entry.collection,
-                });
+                    }
+                } else if mount.low_capacity(caller) {
+                    State::LowCapacity { collection }
+                } else {
+                    // The receipt stays with the process that unlocked.
+                    State::Unlocked { collection }
+                };
+                state = more_urgent(state, seen);
+                continue;
             }
-            if opening_state(observed) {
-                if state == State::Locked {
-                    state = State::Unlocking;
-                }
+            let seen = if opening_state(observed) {
+                State::Unlocking
             } else {
-                state = State::Locking;
-            }
+                State::Locking
+            };
+            state = more_urgent(state, seen);
         }
         Ok(state)
     }
+}
+
+/// Several folders can be open, but the reply carries one state. An open folder
+/// outranks one that is opening or closing. Possible ransomware outranks advice
+/// to keep a folder open.
+fn more_urgent(known: State, seen: State) -> State {
+    let urgency = |state| match state {
+        State::Locked => 0,
+        State::Unlocking => 1,
+        State::Locking => 2,
+        State::Unlocked { .. } => 3,
+        State::LowCapacity { .. } => 4,
+        State::Blocked { .. } => 5,
+        State::Unsaved { .. } => 6,
+        State::BulkChange { .. } => 7,
+    };
+    if urgency(seen) > urgency(known) {
+        seen
+    } else {
+        known
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_warning_from_any_open_folder_is_reported() {
+    let [first, second] = [[1; 16], [2; 16]];
+    let open = State::Unlocked { collection: first };
+    let burst = State::BulkChange { collection: second };
+    let unsaved = State::Unsaved { collection: first };
+    assert_eq!(more_urgent(open, burst), burst);
+    assert_eq!(more_urgent(burst, open), burst);
+    assert_eq!(more_urgent(unsaved, burst), burst);
+    assert_eq!(more_urgent(State::Locking, open), open);
+    assert_eq!(
+        more_urgent(open, State::Unlocked { collection: second }),
+        open
+    );
 }
 
 fn mounted_state(state: OpenState) -> bool {
