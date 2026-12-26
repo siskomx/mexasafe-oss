@@ -314,6 +314,8 @@ jobs:
 
           Run it from an elevated prompt. Setup installs WinFsp 2.2 if it is missing, and because this is a test-signed build it first adds its own test signer to this PC's trusted roots, but only when ``--signer-sha256`` matches it. Uninstall removes that trust. Install it only on a test machine until releases carry a publicly trusted signature.
 
+          **Before upgrading from 0.1.1 or earlier**, make a backup and keep it. This version upgrades a vault's database when it opens it, and earlier versions cannot open an upgraded vault.
+
           **New installation:** ``.\$setup setup --signer-sha256 $($record.SignerSha256)``
 
           **Update an installed Mexasafe:** ``.\$setup update --signer-sha256 $($record.SignerSha256)``. The service restarts, so open protected folders lock. If the update stops, run the same command again to resume, or add ``--cancel`` to go back to the installed release.

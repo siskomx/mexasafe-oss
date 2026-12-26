@@ -125,7 +125,10 @@ to the SignPath Foundation program is pending. Until it is accepted, Mexasafe
 publishes only test-signed releases.
 
 Signed release files are built by GitHub Actions from a tagged commit in this
-repository. Each signing request requires manual approval. Mexasafe signs only
+repository. A release starts only when a maintainer starts it, and it then signs
+and publishes without another approval. Signing runs only from `main` and version
+tags. When SignPath signs releases, each signing request will need manual
+approval, as its program requires. Mexasafe signs only
 its own programs, scripts, and release manifests. It redistributes the WinFsp
 and Dokany installers unmodified with their upstream signatures.
 
