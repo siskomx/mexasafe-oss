@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Mexasafe: folders that open with your security key</title>
+<meta name="description" content="Mexasafe keeps the Windows folders you choose encrypted, so ransomware running under your account cannot read or change your files.">
+<meta property="og:title" content="Mexasafe: folders that open with your security key">
+<meta property="og:description" content="Mexasafe keeps the Windows folders you choose encrypted, so ransomware running under your account cannot read or change your files.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/hero.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="hero">
+<header class="top wrap">
+  <a class="brand" href="./" aria-current="page"><img src="assets/favicon.svg" alt="" width="30" height="30">Mexasafe</a>
+  <a href="guide.html">Guide</a>
+  <a href="https://github.com/siskomx/mexasafe-oss/releases/latest">Download</a>
+  <a href="https://github.com/siskomx/mexasafe-oss">Source code</a>
+</header>
+<main id="main" class="stage wrap">
+  <div>
+    <h1>Your folder opens when you touch your key</h1>
+    <p class="lead">Mexasafe keeps the folders you choose encrypted on your Windows PC. Ransomware running under your account can’t read or change the files inside. Only programs you approve can, and only while the folder is unlocked.</p>
+    <div class="actions">
+      <a class="button" href="guide.html">Read the guide</a>
+      <a class="button plain" href="https://github.com/siskomx/mexasafe-oss/releases/latest">Download the preview</a>
+    </div>
+  </div>
+  <div class="demo" hidden>
+    <canvas aria-hidden="true"></canvas>
+    <button class="button plain" type="button">Touch the key</button>
+    <p aria-live="polite">Locked. Your files are scrambled, and no program can read them.</p>
+  </div>
+</main>
+</div>
+<div class="notice"><p class="wrap"><strong>This is a preview for test PCs.</strong> It has been tested with a software key and simple files, not yet with a physical key or Microsoft Office on a real PC. Don’t trust it with your only copy of anything.</p></div>
+
+<section class="section"><div class="wrap">
+  <h2>Who can get into a protected folder</h2>
+  <p>Mexasafe is strong against one kind of attack and doesn’t claim to stop the rest. Lock the folder when you finish working: that closes most of the gaps below.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Who can get into a protected folder"><table class="who">
+    <thead><tr><th scope="col">Who is trying</th><th scope="col">While it’s locked</th><th scope="col">While it’s unlocked</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">A program you approved, such as Word</th><td>Blocked</td><td><span class="yes">Allowed.</span> Opens and saves as usual.</td></tr>
+      <tr><th scope="row">Any other program, including ransomware</th><td>Blocked</td><td><span class="yes">Blocked.</span> It can see file names, but can’t open the files. Mexasafe tells you which program tried.</td></tr>
+      <tr><th scope="row">Malware controlling an approved program</th><td>Blocked</td><td><span class="no">Not stopped.</span> You can bring back earlier versions of your files.</td></tr>
+      <tr><th scope="row">Ransomware with administrator rights</th><td><span class="no">Can destroy</span> the encrypted files, but can’t read them. You need your backup.</td><td><span class="no">Not stopped.</span> You need your backup.</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="section mint"><div class="wrap">
+  <h2>Four steps to a protected folder</h2>
+  <p>After you install Mexasafe, its Home screen always shows the next step and one button for it. You can stop and come back at any point.</p>
+  <ol class="steps">
+    <li><h3>Set up your key</h3>Enter your key’s PIN, touch it, and approve the Windows prompt.</li>
+    <li><h3>Check your recovery</h3>Mexasafe makes sure your recovery files work before it encrypts anything.</li>
+    <li><h3>Protect the folder</h3>Each file is encrypted and checked. Only then is the readable original deleted.</li>
+    <li><h3>Back up</h3>Lock the folder and copy an encrypted backup to a USB drive or a sync folder.</li>
+  </ol>
+  <a class="button" href="guide.html#setup">See the setup steps</a>
+</div></section>
+
+<section class="section"><div class="wrap split">
+  <h2>When something goes wrong</h2>
+  <dl class="links">
+    <dt><a href="guide.html#versions">A file was changed or deleted</a></dt><dd>Mexasafe keeps earlier versions from the last 30 days. Bring back one file or the whole folder.</dd>
+    <dt><a href="guide.html#lost-key">You lost your security key</a></dt><dd>Your two recovery files let you set up a new key and block the old one.</dd>
+    <dt><a href="guide.html#restore">The PC is gone</a></dt><dd>Restore every protected folder on another PC from a backup and your recovery files.</dd>
+    <dt><a href="guide.html#problems">Something isn’t working</a></dt><dd>Look up the message you see and what to do about it.</dd>
+  </dl>
+</div></section>
+
+<section class="section mint"><div class="wrap split">
+  <h2>What you need</h2>
+  <div>
+    <ul>
+      <li>A test PC with 64-bit Windows 11, and an administrator account on it.</li>
+      <li>A <a href="https://www.yubico.com/product/security-key-nfc-by-yubico/">Security Key NFC by Yubico</a>. Guided setup accepts only this model for now.</li>
+      <li>A USB drive formatted as NTFS, for half of your recovery.</li>
+      <li>A second drive for the other half. Another USB drive is best.</li>
+    </ul>
+    <div class="actions"><a class="button" href="guide.html">Read the guide</a></div>
+  </div>
+</div></section>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Mexasafe is free, open-source software under the <a href="https://github.com/siskomx/mexasafe-oss/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/siskomx/mexasafe-oss/blob/main/LICENSE-APACHE">Apache 2.0</a> license. This site sets no cookies and has no tracking scripts. GitHub hosts it and may log visits.</p>
+    <p>Mexasafe uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <a href="https://github.com/winfsp/winfsp">github.com/winfsp/winfsp</a>. See the <a href="https://github.com/siskomx/mexasafe-oss/blob/main/THIRD_PARTY_NOTICES.md">third-party notices</a>.</p>
+    <p>Found a problem? <a href="https://github.com/siskomx/mexasafe-oss/issues">Report it on GitHub</a>. If it is a security problem, <a href="https://github.com/siskomx/mexasafe-oss/security/advisories/new">report it privately</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

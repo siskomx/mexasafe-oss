@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Mexasafe guide: install, protect, back up and recover</title>
+<meta name="description" content="How to install Mexasafe, protect a folder, use it every day, back up, and recover from a lost key or PC.">
+<meta property="og:title" content="Mexasafe guide: install, protect, back up and recover">
+<meta property="og:description" content="How to install Mexasafe, protect a folder, use it every day, back up, and recover from a lost key or PC.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/guide.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="guide-head">
+<header class="top wrap">
+  <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="30" height="30">Mexasafe</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="https://github.com/siskomx/mexasafe-oss/releases/latest">Download</a>
+  <a href="https://github.com/siskomx/mexasafe-oss">Source code</a>
+</header>
+<div class="wrap"><h1>The complete Mexasafe guide</h1>
+<p class="lead">Start at the top if you’re new: the first four parts take you from download to a protected folder. After that, use the rest when you need it, or <a href="#a-z">look up a word from A to Z</a>.</p></div>
+</div>
+<div class="guide wrap">
+<nav class="toc" aria-label="Guide contents"><details open><summary>In this guide</summary><ol>
+<li><a href="#before">Before you start</a></li>
+<li><a href="#download">Download and check</a></li>
+<li><a href="#install">Install</a></li>
+<li><a href="#setup">Set up your folder</a></li>
+<li><a href="#daily">Use it every day</a></li>
+<li><a href="#programs">Choose which programs can open files</a></li>
+<li><a href="#folders">Add or stop protecting a folder</a></li>
+<li><a href="#versions">Get back an earlier version</a></li>
+<li><a href="#backups">Back up</a></li>
+<li><a href="#lost-key">Replace a lost key</a></li>
+<li><a href="#restore">Restore on another PC</a></li>
+<li><a href="#settings">Settings</a></li>
+<li><a href="#update">Update</a></li>
+<li><a href="#uninstall">Uninstall</a></li>
+<li><a href="#problems">Fix a problem</a></li>
+<li><a href="#a-z">A to Z</a></li>
+</ol></details></nav>
+<main id="main"><article>
+<section id="before">
+<h2>Before you start</h2>
+<p>Mexasafe encrypts folders on your PC. You unlock a folder with a physical security key, work in it with your usual programs, and lock it when you finish. Ransomware that runs under your Windows account can’t open the files.</p>
+<div class="note warn"><p><strong>Use a test PC and copies of files.</strong> Mexasafe is a preview. It has been tested with a software key and simple files, not yet with a physical key or Microsoft Office on a real PC.</p></div>
+<h3>What you need</h3>
+<ul>
+<li>A test PC with 64-bit Windows 11, fully updated, and an administrator account.</li>
+<li>A <a href="https://www.yubico.com/product/security-key-nfc-by-yubico/">Security Key NFC by Yubico</a>. Guided setup doesn’t accept other models yet. A spare lets you recover right away if you lose the first.</li>
+<li>A USB drive formatted as NTFS, for your <strong>recovery unlock key</strong>.</li>
+<li>A second drive for your <strong>recovery package</strong>. Another USB drive is best.</li>
+<li>Somewhere for backups: a USB drive, or a folder that OneDrive, Google Drive or Dropbox syncs.</li>
+</ul>
+<h3>Prepare these first</h3>
+<ol>
+<li><strong>Give your key a PIN.</strong> In Windows, open Settings → Accounts → Sign-in options → Security key → Manage.</li>
+<li><strong>Check the USB format.</strong> In This PC, right-click the drive and choose Properties. If it doesn’t say NTFS, copy its files elsewhere, then right-click it and choose Format. Formatting erases the drive.</li>
+<li><strong>Choose a folder outside OneDrive.</strong> Each time a protected folder locks, OneDrive can treat its files as deleted and remove them from your other devices. Readable copies can also stay online.</li>
+<li><strong>Turn on BitLocker</strong> if your PC has it. Your original files can sometimes be recovered from free disk space after Mexasafe deletes them, and BitLocker protects against someone who takes the drive.</li>
+</ol>
+</section>
+<section id="download">
+<h2>Download and check</h2>
+<ol>
+<li>Open the <a href="https://github.com/siskomx/mexasafe-oss/releases/latest">latest release</a> and download the file named <code>mexasafe-setup-…-x64.exe</code>. It includes everything Mexasafe needs.</li>
+<li>Check that the download is complete and unchanged. Open PowerShell in your Downloads folder and run:</li>
+</ol>
+<pre>Get-FileHash .\mexasafe-setup-*-x64.exe</pre>
+<p>Compare the result with <strong>Installer SHA-256</strong> on the release page. If they differ, delete the file and download it again.</p>
+<p>Keep the release page open. The installer asks for the <strong>Signer SHA-256</strong> value from it.</p>
+<div class="note warn"><p><strong>Why it’s for test PCs only:</strong> releases don’t have a publicly trusted signature yet, so Windows may warn you about the file. Installing makes this PC trust every program signed with Mexasafe’s test certificate. Uninstalling removes that trust.</p></div>
+</section>
+<section id="install">
+<h2>Install</h2>
+<p>Connect both recovery drives. Sign in to Windows as the person who will use the folder, then:</p>
+<ol>
+<li>Open the installer, approve the Windows administrator prompt, and choose <strong>English</strong> or <strong>Español</strong>.</li>
+<li>Choose <strong>Protect a folder</strong>.</li>
+<li>On <strong>Verify this test build</strong>, copy the 64 characters of <strong>Signer SHA-256</strong> from the release page, then choose <strong>Verify from clipboard</strong>. If you see “Signer mismatch”, don’t install that copy.</li>
+<li>Choose three locations:
+<ul>
+<li><strong>Folder to protect:</strong> a folder with copies of a few test files.</li>
+<li><strong>Recovery USB drive:</strong> the NTFS drive itself, for example <code>E:\</code>.</li>
+<li><strong>Recovery package folder:</strong> any folder on a different drive.</li>
+</ul></li>
+<li>Choose <strong>Install Mexasafe</strong>. Installing can take several minutes.</li>
+</ol>
+<p>Nothing in your folder changes yet. Mexasafe opens when the installer finishes.</p>
+<div class="note"><p><strong>Keep the two recovery locations apart.</strong> Without your security key, you need both to open your files. Someone who has both, along with your PC or a backup, may be able to open them too.</p></div>
+<h3>Install from the command line</h3>
+<p>To start setup from an administrator PowerShell window, use this command with the values from the release page:</p>
+<pre>.\mexasafe-setup-&lt;version&gt;-x64.exe setup --signer-sha256 &lt;Signer SHA-256&gt;</pre>
+</section>
+<section id="setup">
+<h2>Set up your folder</h2>
+<p>Home shows the next step and one button for it. If you close Mexasafe or restart the PC, open it again from Start and carry on. Until step 3 is done, the folder is marked <strong>NOT protected yet</strong>.</p>
+<h3>Step 1: Set up my key</h3>
+<p>Plug in your security key and choose <strong>Set up my key</strong>. Windows asks for the key’s PIN and a touch, then for administrator approval, so that Mexasafe can lock your folders when you unplug the key.</p>
+<h3>Step 2: Use my recovery files</h3>
+<p>Connect your recovery drives and choose <strong>Use my recovery files</strong>. Mexasafe checks that both files can open the vault, the encrypted store for your folders, before it encrypts anything.</p>
+<h3>Step 3: Protect this folder</h3>
+<p>Look at the programs listed under <strong>Programs that can open them</strong>. If one you need is missing, <a href="#programs">add it first</a>. Then choose <strong>Protect this folder</strong>.</p>
+<figure><img src="assets/img/protect.png" width="702" height="500" alt="Mexasafe Home at step 3 of 4. The Taxes folder is marked NOT protected yet, with the button Protect this folder." loading="lazy"><figcaption>Step 3 on a test PC. The list names the programs that will be able to open your files.</figcaption></figure>
+<p>Mexasafe encrypts each file, checks the encrypted copy, and then deletes the readable original. A large folder can take a while. Don’t turn off the PC or unplug the key until it finishes.</p>
+<h3>Step 4: Lock, then back up</h3>
+<p>Open a few files to check them. Then choose <strong>Lock, then back up</strong> and pick a USB drive or sync folder. Until you do, the only copy of your files is on this PC.</p>
+<p>When everything is done, put the two recovery drives in different places.</p>
+</section>
+<section id="daily">
+<h2>Use it every day</h2>
+<ol>
+<li>Plug in your key, open Mexasafe and choose <strong>Unlock</strong>. Touch the key when Windows asks.</li>
+<li>Choose <strong>Open folder</strong>, or go to the folder as you always have. It’s in the same place, and your programs save to it as usual.</li>
+<li>When you finish, close your files and choose <strong>Lock now</strong>. Wait for <strong>Folders locked</strong> before you unplug the key.</li>
+</ol>
+<div class="note warn"><p><strong>Don’t use the key as the off switch.</strong> Unplugging it, locking Windows or signing out ends access at once, and files still being saved are lost. <strong>Lock now</strong> finishes saving completed files first.</p></div>
+<h3>What locks a folder</h3>
+<ul>
+<li>You choose <strong>Lock now</strong>, in the window or by right-clicking the Mexasafe icon beside the clock.</li>
+<li>You don’t use the PC for 15 minutes.</li>
+<li>You unplug the key, lock Windows or sign out.</li>
+</ul>
+<p>If you close the window while a folder is open, Mexasafe keeps running beside the clock so that it can still lock the folder.</p>
+</section>
+<section id="programs">
+<h2>Choose which programs can open files</h2>
+<p>File Explorer is approved from the start, and so are Word and Excel if setup finds them. Mexasafe blocks every other program and names it on Home.</p>
+<figure><img src="assets/img/blocked.png" width="702" height="500" alt="Mexasafe Home with two open folders and a message that powershell.exe was blocked." loading="lazy"><figcaption>PowerShell tried to open a protected file and was blocked. If you don’t recognize a program, leave it blocked.</figcaption></figure>
+<h3>Approve a program</h3>
+<ol>
+<li>Lock the folder.</li>
+<li>Choose <strong>Folders → Manage programs</strong>, then <strong>Add a program</strong>.</li>
+<li>Pick the program and check its publisher and location.</li>
+<li>Approve the change with your security key.</li>
+</ol>
+<p>A program needs a trusted digital signature. Mexasafe can’t approve one without it.</p>
+<h3>After a program updates</h3>
+<p>An update can change a program’s signature, and Mexasafe then blocks it. If you updated the program yourself, add it again in the same way.</p>
+<p>Approve as few programs as you can. Any approved program can read and change your files while the folder is unlocked.</p>
+</section>
+<section id="folders">
+<h2>Add or stop protecting a folder</h2>
+<h3>Protect another folder</h3>
+<p>Choose <strong>Folders → Manage folders</strong>, then <strong>Add a protected folder</strong>. Approve it with your key and follow the steps on Home, as you did for the first folder.</p>
+<h3>Stop protecting a folder</h3>
+<p>This puts your files back in their original place as ordinary, readable files.</p>
+<ol>
+<li>Unlock the folder and close any files from it.</li>
+<li>Choose <strong>Folders → Stop protecting a folder</strong>.</li>
+<li>Check the number of files and their size, then approve with your key.</li>
+</ol>
+<p>The drive needs room for a full copy of the folder. Mexasafe keeps the encrypted history afterwards.</p>
+</section>
+<section id="versions">
+<h2>Get back an earlier version</h2>
+<p>Each time a program saves a file, Mexasafe keeps the version before it. Programs can’t delete that history, even approved ones.</p>
+<ol>
+<li>Unlock the folder.</li>
+<li>Choose <strong>Recovery → Restore files or folder</strong>.</li>
+<li>Choose what you need: an earlier version of one file, a deleted file, or the whole folder as it was at an earlier time.</li>
+<li>Review the change and touch your key.</li>
+</ol>
+<p>To compare before you replace anything, choose <strong>Recover as a separate protected copy</strong>. Your current files stay as they are.</p>
+<h3>How long versions are kept</h3>
+<p>Mexasafe cleans up old versions only when its storage is nearly full. Even then it keeps everything from the last 30 days, and the 10 newest earlier versions of each file that is still in the folder. If your files change so much that this fills the storage, new saves are refused until you make room.</p>
+</section>
+<section id="backups">
+<h2>Back up</h2>
+<p>Earlier versions live on the same PC, so they don’t help if the drive fails or ransomware gets administrator rights. A backup does. Backups are encrypted, and making one doesn’t need your recovery files.</p>
+<h3>Make a backup</h3>
+<ol>
+<li>Lock every protected folder.</li>
+<li>Choose <strong>Backups → Backup options → Back up now</strong>. To change where copies go, choose <strong>Choose backup folders</strong>.</li>
+<li>Unplug the USB drive when the copy finishes. If you use a sync folder, wait for its app to finish uploading.</li>
+</ol>
+<p>Mexasafe also makes a backup about once a day, and when you lock if the last one is more than a day old. A drive that isn’t connected can’t receive its copy, so plug it in regularly. Each location keeps the 10 newest copies and the last one you checked.</p>
+<h3>Check a backup once a month</h3>
+<p>Connect your recovery drives and choose <strong>Backups → Backup options → Check newest backup</strong>. Mexasafe restores the copy to a temporary folder to prove that it works, then deletes that folder. Home reminds you when no backup has been checked for 30 days.</p>
+</section>
+<section id="lost-key">
+<h2>Replace a lost key</h2>
+<p>You need a replacement security key and both recovery files: <code>Mexasafe-recovery-unlock.key</code> and <code>Mexasafe-recovery-package.bin</code>.</p>
+<ol>
+<li>Lock your folders and connect both recovery drives.</li>
+<li>Choose <strong>Recovery → Lost key or recovery</strong>, then <strong>Replace a lost security key</strong>.</li>
+<li>Choose the two recovery files if Mexasafe doesn’t find them, and confirm which key was lost.</li>
+<li>Plug in the new key and follow the Windows prompts.</li>
+<li>Unlock a folder with the new key to check it. Then store the recovery drives apart again.</li>
+</ol>
+<p>The lost key is blocked as soon as the recovery files are accepted, even if setting up the new key stops partway. To continue, choose <strong>Check key replacement status</strong> in the same place.</p>
+<div class="note warn"><p><strong>If you lose the key and either recovery file, nobody can open your files.</strong> There is no reset and no copy held by anyone else.</p></div>
+</section>
+<section id="restore">
+<h2>Restore on another PC</h2>
+<p>You need a dated backup folder, both recovery drives and a security key. The new PC must not have Mexasafe data on it, and it needs free space for about three times the size of the backup.</p>
+<ol>
+<li>Connect the backup drive and both recovery drives.</li>
+<li>Open the installer and choose <strong>Restore a backup</strong>.</li>
+<li>Verify the signer as you did when you first installed.</li>
+<li>Choose the dated backup folder. Keep the <code>.sha256</code> file beside it.</li>
+<li>Choose an empty folder for the restored files, then <strong>Install and restore</strong>.</li>
+<li>When Mexasafe opens, use <strong>Recovery</strong> to <a href="#lost-key">replace the key</a>. A restore blocks every key from the old PC.</li>
+<li>Unlock and check your files, then <a href="#programs">approve your programs again</a>.</li>
+</ol>
+<p>The restore brings back every protected folder in the backup. If it’s interrupted, run it again and it starts over.</p>
+</section>
+<section id="settings">
+<h2>Settings</h2>
+<ul>
+<li><strong>Language:</strong> switch between English and Spanish.</li>
+<li><strong>Dark mode:</strong> change how the window looks.</li>
+<li><strong>Idle lock:</strong> folders lock after 15 minutes without input. You can ask for 5 minutes instead.</li>
+<li><strong>Rapid change lock:</strong> locks when 50 files change within 30 seconds while Mexasafe is running. It’s off by default, because copying or renaming many files can trigger it too.</li>
+<li><strong>Security keys:</strong> connect or replace a key.</li>
+<li><strong>Advanced options:</strong> single files, imports and request numbers. Most people never need these.</li>
+</ul>
+</section>
+<section id="update">
+<h2>Update</h2>
+<div class="note warn"><p><strong>Make a backup first and keep it.</strong> A new version can upgrade your vault, and older versions can’t open an upgraded one. This matters most when you update from 0.1.1 or earlier.</p></div>
+<ol>
+<li>Save your work and lock your folders.</li>
+<li>Download the new installer from the <a href="https://github.com/siskomx/mexasafe-oss/releases/latest">latest release</a>.</li>
+<li>Open PowerShell as administrator in your Downloads folder and run this command with the values from the release page:</li>
+</ol>
+<pre>.\mexasafe-setup-&lt;version&gt;-x64.exe update --signer-sha256 &lt;Signer SHA-256&gt;</pre>
+<p>Your files, settings and keys stay. If the update stops partway, run the same command again to continue. To go back to the installed version instead, add <code>--cancel</code>.</p>
+</section>
+<section id="uninstall">
+<h2>Uninstall</h2>
+<div class="note warn"><p><strong>Take your files out first.</strong> Uninstalling doesn’t decrypt anything. Use <a href="#folders">Stop protecting a folder</a> for every folder, and check that the files open normally before you continue.</p></div>
+<p>Open PowerShell as administrator in the folder with the installer and run:</p>
+<pre>.\mexasafe-setup-&lt;version&gt;-x64.exe uninstall</pre>
+<p>This removes the programs and the trust in Mexasafe’s test certificate. It keeps the encrypted vault and its keys on the PC.</p>
+</section>
+<section id="problems">
+<h2>Fix a problem</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Problems and fixes"><table>
+<thead><tr><th scope="col">What you see</th><th scope="col">What to do</th></tr></thead><tbody>
+<tr><th scope="row">“Mexasafe blocked it from your folder”</th><td>If you trust the program, lock the folder and <a href="#programs">approve it</a>. If you don’t know it, leave it blocked and scan your PC.</td></tr>
+<tr><th scope="row">“Blocked … because its signature changed”</th><td>If you just updated that program, add it again in Manage programs. If you didn’t, find out why it changed first.</td></tr>
+<tr><th scope="row">“This drive uses FAT32 or exFAT”</th><td>Use a USB drive formatted as NTFS for recovery. Formatting erases the drive.</td></tr>
+<tr><th scope="row">“Signer mismatch”</th><td>Don’t install that copy. Download it again from the release page, and copy only the 64 characters of Signer SHA-256.</td></tr>
+<tr><th scope="row">Key setup fails or is canceled</th><td>Check the model. Guided setup works only with the Security Key NFC by Yubico. Check that the key has a PIN, then try again.</td></tr>
+<tr><th scope="row">“Many files changed quickly”</th><td>If you weren’t copying or renaming files, choose <strong>Lock now</strong> and review <a href="#versions">earlier versions</a>.</td></tr>
+<tr><th scope="row">“Some changes are not saved yet”</th><td>Don’t lock or unplug the key. Free up space on the PC, and Mexasafe tries again by itself.</td></tr>
+<tr><th scope="row">“Protected storage is at least 90% full”</th><td>Move files you no longer need out of the folder.</td></tr>
+<tr><th scope="row">A folder named “(found while locked)”</th><td>Something put files where your protected folder belongs, so Mexasafe moved them aside. They are <strong>not protected</strong>. Check them, then move or delete them.</td></tr>
+<tr><th scope="row">“Mexasafe cannot back up right now”</th><td>Lock your folders, wait a few minutes and try again.</td></tr>
+<tr><th scope="row">“This version of Windows is too old to check security keys”</th><td>Install all Windows updates, then open Mexasafe again.</td></tr>
+<tr><th scope="row">“Service unavailable”</th><td>Choose <strong>Manage vault → Service status</strong> from the menu. If it still doesn’t work, restart the PC.</td></tr>
+</tbody></table></div>
+<p>If you’re still stuck, <a href="https://github.com/siskomx/mexasafe-oss/issues">open an issue on GitHub</a>. Issues are public, so leave out file names, folder paths and anything from your recovery files.</p>
+</section>
+<section id="a-z">
+<h2>A to Z</h2>
+<p>Look up a word and go to the part of the guide that covers it.</p>
+<dl class="az">
+<dt>A</dt><dd><p><a href="#programs">Approved program</a>: A program you allow to open protected files.</p></dd>
+<dt>B</dt><dd><p><a href="#backups">Backup</a>: An encrypted copy of your vault, kept somewhere else.</p><p><a href="#before">BitLocker</a>: Windows drive encryption. Use it together with Mexasafe.</p><p><a href="#programs">Blocked program</a>: A program that tried to open a protected file without your approval.</p></dd>
+<dt>C</dt><dd><p><a href="#backups">Check newest backup</a>: A monthly test that proves your backup can be restored.</p></dd>
+<dt>D</dt><dd><p><a href="#versions">Deleted file</a>: You can bring it back from history.</p></dd>
+<dt>E</dt><dd><p><a href="#programs">Excel</a>: Approved at setup if it’s installed.</p></dd>
+<dt>F</dt><dd><p><a href="#programs">File Explorer</a>: Approved from the start.</p><p><a href="#folders">Folder</a>: Add another one, or stop protecting one.</p></dd>
+<dt>H</dt><dd><p><a href="#download">Hash</a>: The code that shows your download is unchanged.</p><p><a href="#setup">Home</a>: The first screen. It always shows your next step.</p></dd>
+<dt>I</dt><dd><p><a href="#daily">Idle lock</a>: Locks folders after 15 minutes without input.</p><p><a href="#install">Install</a>: From the installer to the first screen.</p></dd>
+<dt>L</dt><dd><p><a href="#settings">Language</a>: English or Spanish.</p><p><a href="#daily">Lock now</a>: Saves finished files, then closes the folder.</p><p><a href="#lost-key">Lost key</a>: Replace it with your two recovery files.</p></dd>
+<dt>N</dt><dd><p><a href="#restore">New PC</a>: Bring everything back from a backup.</p><p><a href="#before">NTFS</a>: The format your recovery USB drive needs.</p></dd>
+<dt>O</dt><dd><p><a href="#before">OneDrive</a>: Good for backups, but not for the protected folder itself.</p></dd>
+<dt>P</dt><dd><p><a href="#before">PIN</a>: Set one on your key before you install.</p><p><a href="#before">Preview</a>: Why you should use a test PC for now.</p></dd>
+<dt>R</dt><dd><p><a href="#settings">Rapid change lock</a>: An optional lock when many files change at once.</p><p><a href="#before">Recovery package</a>: One half of your recovery. Keep it away from the other half.</p><p><a href="#before">Recovery unlock key</a>: The other half, stored on a USB drive.</p></dd>
+<dt>S</dt><dd><p><a href="#before">Security key</a>: The physical key that unlocks your folders.</p><p><a href="#install">Signer SHA-256</a>: The value that shows who signed the installer.</p><p><a href="#folders">Stop protecting</a>: Turns a folder back into ordinary files.</p></dd>
+<dt>U</dt><dd><p><a href="#uninstall">Uninstall</a>: Take your files out first.</p><p><a href="#daily">Unlock</a>: Opens a folder after you touch your key.</p><p><a href="#update">Update</a>: Move to a newer version.</p></dd>
+<dt>V</dt><dd><p><a href="#setup">Vault</a>: The encrypted store that holds your protected folders.</p><p><a href="#versions">Versions</a>: Earlier copies of your files.</p></dd>
+<dt>W</dt><dd><p><a href="#install">WinFsp</a>: The driver that shows your protected folder in Windows. The installer includes it.</p><p><a href="#programs">Word</a>: Approved at setup if it’s installed.</p></dd>
+</dl>
+</section>
+</article></main>
+</div>
+<footer class="foot">
+  <div class="wrap">
+    <p>Mexasafe is free, open-source software under the <a href="https://github.com/siskomx/mexasafe-oss/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/siskomx/mexasafe-oss/blob/main/LICENSE-APACHE">Apache 2.0</a> license. This site sets no cookies and has no tracking scripts. GitHub hosts it and may log visits.</p>
+    <p>Mexasafe uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <a href="https://github.com/winfsp/winfsp">github.com/winfsp/winfsp</a>. See the <a href="https://github.com/siskomx/mexasafe-oss/blob/main/THIRD_PARTY_NOTICES.md">third-party notices</a>.</p>
+    <p>Found a problem? <a href="https://github.com/siskomx/mexasafe-oss/issues">Report it on GitHub</a>. If it is a security problem, <a href="https://github.com/siskomx/mexasafe-oss/security/advisories/new">report it privately</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

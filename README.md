@@ -2,6 +2,8 @@
 
 Mexasafe keeps the folders you choose encrypted, so ransomware running as you cannot read or change your files. A folder opens at its usual place only after you touch your security key, and only programs you approved can use it. Earlier versions of your files stay encrypted for recovery.
 
+**[Website](https://siskomx.github.io/mexasafe-oss/)** and **[complete guide](https://siskomx.github.io/mexasafe-oss/guide.html)**: install, everyday use, backup and recovery.
+
 **This is a preview.** Install it only on a test PC. It has been tested with a software key and simple files, not yet with a physical key or Microsoft Office on a real PC.
 
 What it does not stop:
