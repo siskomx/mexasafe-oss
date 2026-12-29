@@ -194,8 +194,8 @@ pub(super) fn translate(id: u16, text: &str) -> &str {
             "Los archivos se devolvieron a la carpeta original. Se conservan las versiones anteriores.",
         ),
         (STATUS_LABEL | DASHBOARD_STATUS, "Could not reach the installed Mexasafe service.") => tr(
-            "Service unavailable. Check service status in Help and try again.",
-            "Servicio no disponible. Consulta su estado en Ayuda e inténtalo de nuevo.",
+            "Service unavailable. Choose Manage vault → Service status, then try again.",
+            "Servicio no disponible. Elige Administrar bóveda → Estado del servicio e inténtalo de nuevo.",
         ),
         (
             STATUS_LABEL | DASHBOARD_STATUS,
